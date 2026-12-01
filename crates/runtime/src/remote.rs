@@ -601,6 +601,8 @@ fn build_host_bridge(
             ("iterate.dispose", HostOpArm::Dispose),
             ("store", HostOpArm::StoreEmit),
             ("emit", HostOpArm::Emit),
+            ("timer.register", HostOpArm::TimerRegister),
+            ("timer.cancel", HostOpArm::TimerCancel),
         ];
         for (name, arm) in ops {
             let tx = tx.clone();
@@ -645,6 +647,16 @@ fn build_host_bridge(
                         // {event, data}; the control plane resolves routes.
                         event: gs_s("event"),
                         data: gs("data"),
+                    },
+                    HostOpArm::TimerRegister => HostOp::TimerRegister {
+                        // `at_ms` is a DELAY from now, computed by the caller
+                        // (ADR-0016 §3b); `durable` asks for a row in ns 27.
+                        at_ms: gs("at_ms").as_u64().unwrap_or_default(),
+                        tag: gs_s("tag"),
+                        durable: gs("durable").as_bool().unwrap_or(false),
+                    },
+                    HostOpArm::TimerCancel => HostOp::TimerCancel {
+                        timer_id: gs("timer_id").as_u64().unwrap_or_default(),
                     },
                 };
                 pending
@@ -792,6 +804,8 @@ enum HostOpArm {
     Dispose,
     StoreEmit,
     Emit,
+    TimerRegister,
+    TimerCancel,
 }
 
 /// Per-hash code cache (ADR-0027): resolved bytes keyed by the asserted

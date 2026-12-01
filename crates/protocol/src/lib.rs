@@ -376,6 +376,18 @@ pub enum HostOp {
         event: String,
         data: serde_json::Value,
     },
+    /// `ctx.timer.register` over the wire (ADR-0016 §3b): the remote booth asks the
+    /// control plane's wheel for a wake. `at_ms` is a DELAY from now — the caller
+    /// computes it, exactly as the script face does — and `durable` picks the tier
+    /// (a durable row outlives eviction and a restart, ns 27).
+    TimerRegister {
+        at_ms: u64,
+        tag: String,
+        durable: bool,
+    },
+    /// `ctx.timer.cancel`: idempotent by contract — an unknown id is a no-op, not an
+    /// error, the same rule the in-process face states.
+    TimerCancel { timer_id: u64 },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
