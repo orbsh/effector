@@ -27,6 +27,7 @@ The decisions live in `docs/adr/`, the design in the wiki (`stateless-agent-arch
 
 ## Open items
 
+- [x] A remote booth can ask the plane for a wait — 2026-12-01: `HostOp::TimerRegister` / `TimerCancel`, routed by the runtime's op table (both script faces already named `timer.register`/`timer.cancel`; no `HostOp` carried them). Awaiting: the contract test for the two variants, and the `queue.depth` / `queue.skip_to_head` / `schema` / `resource` arms
 - [x] A stop reaches a node, and the node says whether it could act — 2026-11-09 — `Frame::Interrupt` / `Frame::Interrupted`, gate `exec_carrier::an_interrupt_releases_the_wait_and_reaches_the_guest`
 - [x] `command_exec` retired — 2026-11-09 — [ADR-0001](adr/0001-sandbox-declaration.md) Update
 - [x] The jail's fail-closed half — 2026-11-17 — the jail retired with the class boundary, `edf4bf2`, [ADR-0003](adr/0003-environment-model.md) §1
