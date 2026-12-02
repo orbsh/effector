@@ -148,6 +148,16 @@ The difference that matters is not the number of boxes. It is that **the arrow l
 - **The `Value` seam is now written down with a number attached** (4568 B of CBOR arriving as 6168 B of base64-in-JSON at the realm seam). It stays until the dispatch payload type changes; that change is not part of this record and is not made smaller by deferring it.
 - **Resident booths make state a design question.** A per-turn process may keep anything in memory because it dies; a resident one may not, so a booth that wants to serve many users must say which state is per-turn, which is per-user, and which is shared — and that is a booth-level decision this record cannot make for it.
 
+## Errata (2026-12-01)
+
+Two things moved under this record, and one of them clears a prerequisite the Consequences section set:
+
+- **The guest's stop is a FRAME now.** This record required that change "before any resident carrier exists, not after": `Frame::Interrupt` / `Frame::Interrupted` landed 2026-11-09 (`exec_carrier::an_interrupt_releases_the_wait_and_reaches_the_guest`). Nothing below depends on a closed descriptor any more.
+- **Residency exists inside one process.** `carrier::executor::Executor` / `SharedExecutor` hold a loaded booth across calls and multiplex several calls, each with its own bridge. So "the model has no place for a resident booth" is now true of the TRANSPORT only: a booth still cannot be reached by anything except a child this host spawned. The seam this record asks for is therefore narrower than it reads at the top — transport, not residency.
+- **The payload seam is untouched.** §5 stands, and so does its number.
+
+The remaining work divides along the decision's own lines, and the split is not arbitrary: **C1 — a transport seam** (pipe as one implementation, so a socket can be another), **C2 — a socket carrier plus the lease lifetime** that makes sharing safe (it is one implementation of C1), **C3 — the payload type** (the widest change: `HostFn`, `Realm::emit`, `Handler`, `aura_booth::Handler`; independent of C1 and C2, and last on purpose).
+
 ## Related records
 
 ADR-0002 (a booth is a body), ADR-0003 (the environment model), gravity's ADR-0013 (encoding is a transport axis — per-leg negotiation), gravity's ADR-0007 (model configuration), induction's frame protocol.
