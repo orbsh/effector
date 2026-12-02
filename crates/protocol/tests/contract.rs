@@ -83,6 +83,40 @@ fn store_emit_carries_the_instruction_as_data() {
 }
 
 #[test]
+fn a_timer_ask_is_a_delay_and_a_tier() {
+    // ADR-0016 §3b over the wire: `at_ms` is a DELAY from now — the caller computes
+    // it, a timestamp would make the wire's meaning depend on two clocks agreeing —
+    // and `durable` picks the tier (a row in ns 27 outlives the node's process).
+    let op = effector_protocol::HostOp::TimerRegister {
+        at_ms: 50,
+        tag: "sweep".into(),
+        durable: true,
+    };
+    let s = serde_json::to_string(&op).unwrap();
+    assert!(s.starts_with(r#"{"op":"timer_register""#), "wire shape: {s}");
+    let back: effector_protocol::HostOp = serde_json::from_str(&s).unwrap();
+    match back {
+        effector_protocol::HostOp::TimerRegister {
+            at_ms,
+            tag,
+            durable,
+        } => assert_eq!((at_ms, tag.as_str(), durable), (50, "sweep", true)),
+        other => panic!("wrong variant: {other:?}"),
+    }
+
+    // Cancel carries the id alone: it is idempotent by contract, so the wire has no
+    // "not found" arm to answer with.
+    let cancel = effector_protocol::HostOp::TimerCancel { timer_id: 7 };
+    let s = serde_json::to_string(&cancel).unwrap();
+    assert_eq!(s, r#"{"op":"timer_cancel","timer_id":7}"#);
+    let back: effector_protocol::HostOp = serde_json::from_str(&s).unwrap();
+    assert!(
+        matches!(back, effector_protocol::HostOp::TimerCancel { timer_id: 7 }),
+        "cancel round-trips by id alone"
+    );
+}
+
+#[test]
 fn capability_surface_carries_only_what_it_can_enforce() {
     // The surface answers "which carriers does this node carry, under which alias". The jail's
     // fs/network declarations left with the jail (effector ADR-0003 §1), so a default surface is
