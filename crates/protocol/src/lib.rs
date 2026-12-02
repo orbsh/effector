@@ -394,6 +394,13 @@ pub enum HostOp {
     QueueDepth { event: String },
     /// `ctx.queue.skip_to_head(event)`: advance THIS instance's cursor to the head.
     QueueSkipToHead { event: String },
+    /// `ctx.resource` where the PLANE is not the node: the plane mints the material
+    /// (base + credential + mode) from its registry row, and the node that contains the
+    /// code moves the bytes (ADR-0003 §1). The credential therefore crosses the wire once
+    /// per ask — the alternative, a per-call store capability, has no git story (a git
+    /// remote accepts a token or nothing), so it would be a second path for one kind and
+    /// this path for the rest.
+    ResourceMaterial { kind: String, write: bool },
     /// `ctx.schema()`: the type's persisted `interface_schema` copy — the UPLOADED
     /// version, not a re-introspection (ADR-0027 / Phase 4.5b). Carries no argument:
     /// the frame names the instance, the instance names the type.

@@ -149,6 +149,25 @@ fn a_schema_ask_names_no_argument() {
 }
 
 #[test]
+fn a_resource_ask_carries_the_kind_and_the_direction() {
+    // The plane mints, the node moves (ADR-0003 §1). The wire carries the KIND and whether
+    // this ask writes; the ref, the mount and the remote name stay on the node's side,
+    // because they describe ITS disk and it already holds them.
+    let op = effector_protocol::HostOp::ResourceMaterial {
+        kind: "object".into(),
+        write: true,
+    };
+    assert_eq!(
+        serde_json::to_string(&op).unwrap(),
+        r#"{"op":"resource_material","kind":"object","write":true}"#
+    );
+    let back: effector_protocol::HostOp = serde_json::from_str(r#"{"op":"resource_material","kind":"git","write":false}"#).unwrap();
+    assert!(
+        matches!(back, effector_protocol::HostOp::ResourceMaterial { ref kind, write: false } if kind == "git")
+    );
+}
+
+#[test]
 fn capability_surface_carries_only_what_it_can_enforce() {
     // The surface answers "which carriers does this node carry, under which alias". The jail's
     // fs/network declarations left with the jail (effector ADR-0003 §1), so a default surface is

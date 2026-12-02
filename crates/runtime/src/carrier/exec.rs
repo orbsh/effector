@@ -1180,13 +1180,66 @@ impl induction_host::HostOps for BridgeOps<'_> {
     }
 
     fn resource<'a>(&'a self, op: &'a Value) -> induction_host::OpsFuture<'a> {
-        // `ctx.resource` — the same instruction-beside-`type` shape as `store`, answered by the
-        // node's own bridge: the transfer happens here, and the script gets a path.
-        let f = self.bridge.functions.get("resource").cloned();
+        // `ctx.resource`. Two shapes, and which one applies is decided by whether the bridge
+        // mints material: if it does, the PLANE is not the node, so this machine must move the
+        // bytes itself — a path beside the plane would be useless to a script running here
+        // (ADR-0003 §1). If it does not, the host serves the whole arm (the in-process venue,
+        // which IS the node) and this carrier is only a courier.
+        let mint = self.bridge.functions.get("resource.material").cloned();
+        let broker = self.bridge.functions.get("resource").cloned();
         Box::pin(async move {
-            let f =
-                f.ok_or_else(|| "induction carrier: host fn 'resource' not bridged".to_string())?;
-            (f)(op.clone()).map_err(|e| e.to_string())
+            let Some(mint) = mint else {
+                let f = broker.ok_or_else(|| {
+                    "induction carrier: host fn 'resource' not bridged".to_string()
+                })?;
+                return (f)(op.clone()).map_err(|e| e.to_string());
+            };
+            let text = |k: &str| {
+                op.get(k)
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string()
+            };
+            let kind = text("kind");
+            let remote = text("remote");
+            let verb = text("op");
+            if kind.is_empty() || remote.is_empty() || verb.is_empty() {
+                return Err("a resource op names `op` (`get` or `publish`), `kind` and `remote`"
+                    .to_string());
+            }
+            let write = match verb.as_str() {
+                "get" => false,
+                "publish" => true,
+                other => return Err(format!("unknown resource verb `{other}`")),
+            };
+            // `ref` is the field's name in the op document; `at` is what the Spec calls it.
+            let at = op
+                .get("ref")
+                .or_else(|| op.get("at"))
+                .and_then(|v| v.as_str())
+                .map(str::to_string);
+            let mount = op
+                .get("mount")
+                .and_then(|v| v.as_str())
+                .map(std::path::PathBuf::from);
+
+            let minted = (mint)(serde_json::json!({ "kind": kind, "write": write }))
+                .map_err(|e| e.to_string())?;
+            let part = |k: &str| minted.get(k).and_then(|v| v.as_str());
+            let spec = crate::resource::Spec::from_plane(&kind, part("mode").unwrap_or("r"), at.as_deref())
+                .map_err(|e| e.to_string())?;
+            let material = crate::resource::Material {
+                base: part("base").unwrap_or_default().to_string(),
+                credential: part("credential").map(str::to_string),
+            };
+            // The root is the node's own convention, not the plane's (the same variable the
+            // in-process venue reads, because it is the same fact).
+            let root = std::env::var("EFFECTOR_RESOURCES_ROOT")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|_| std::path::PathBuf::from("resources"));
+            let path = crate::resource::ensure(&spec, &material, &remote, mount.as_deref(), &root, None)
+                .map_err(|e| e.to_string())?;
+            Ok(Value::String(path.display().to_string()))
         })
     }
 

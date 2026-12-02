@@ -606,6 +606,7 @@ fn build_host_bridge(
             ("queue.depth", HostOpArm::QueueDepth),
             ("queue.skip_to_head", HostOpArm::QueueSkipToHead),
             ("schema", HostOpArm::Schema),
+            ("resource.material", HostOpArm::ResourceMaterial),
         ];
         for (name, arm) in ops {
             let tx = tx.clone();
@@ -674,6 +675,13 @@ fn build_host_bridge(
                         },
                     },
                     HostOpArm::Schema => HostOp::Schema,
+                    HostOpArm::ResourceMaterial => HostOp::ResourceMaterial {
+                        kind: gs("kind").as_str().unwrap_or_default().to_string(),
+                        write: arg
+                            .get("write")
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(false),
+                    },
                     HostOpArm::QueueSkipToHead => HostOp::QueueSkipToHead {
                         event: match &arg {
                             serde_json::Value::String(s) => s.clone(),
@@ -835,6 +843,7 @@ enum HostOpArm {
     QueueDepth,
     QueueSkipToHead,
     Schema,
+    ResourceMaterial,
 }
 
 /// Per-hash code cache (ADR-0027): resolved bytes keyed by the asserted
