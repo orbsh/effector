@@ -388,6 +388,12 @@ pub enum HostOp {
     /// `ctx.timer.cancel`: idempotent by contract — an unknown id is a no-op, not an
     /// error, the same rule the in-process face states.
     TimerCancel { timer_id: u64 },
+    /// `ctx.queue.depth(event)`: the live backlog count for the queue this instance
+    /// is bound to (ADR-0038 §1 — a route that binds another instance is "no route",
+    /// answered as an error string, not as zero).
+    QueueDepth { event: String },
+    /// `ctx.queue.skip_to_head(event)`: advance THIS instance's cursor to the head.
+    QueueSkipToHead { event: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

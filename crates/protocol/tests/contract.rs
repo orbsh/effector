@@ -117,6 +117,27 @@ fn a_timer_ask_is_a_delay_and_a_tier() {
 }
 
 #[test]
+fn a_queue_valve_names_one_event_and_nothing_else() {
+    // The valve is scoped by the frame's INSTANCE (ADR-0038 §1), so the op carries the
+    // event name alone — a caller cannot address another instance's backlog over the
+    // wire, and a route binding someone else answers "no route", not a depth of zero.
+    let depth = effector_protocol::HostOp::QueueDepth {
+        event: "cart_updated".into(),
+    };
+    assert_eq!(
+        serde_json::to_string(&depth).unwrap(),
+        r#"{"op":"queue_depth","event":"cart_updated"}"#
+    );
+    let skip = effector_protocol::HostOp::QueueSkipToHead {
+        event: "cart_updated".into(),
+    };
+    assert_eq!(
+        serde_json::to_string(&skip).unwrap(),
+        r#"{"op":"queue_skip_to_head","event":"cart_updated"}"#
+    );
+}
+
+#[test]
 fn capability_surface_carries_only_what_it_can_enforce() {
     // The surface answers "which carriers does this node carry, under which alias". The jail's
     // fs/network declarations left with the jail (effector ADR-0003 §1), so a default surface is
