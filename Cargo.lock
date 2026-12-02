@@ -1474,6 +1474,7 @@ dependencies = [
 [[package]]
 name = "induction-guest"
 version = "0.1.0"
+source = "git+https://github.com/orbsh/induction?branch=main#cd923ebec266c5f62bc5e6b8825b9b5e1e42de1b"
 dependencies = [
  "anyhow",
  "ciborium",
@@ -1484,6 +1485,7 @@ dependencies = [
 [[package]]
 name = "induction-host"
 version = "0.1.0"
+source = "git+https://github.com/orbsh/induction?branch=main#cd923ebec266c5f62bc5e6b8825b9b5e1e42de1b"
 dependencies = [
  "induction-protocol",
  "libc",
@@ -1494,6 +1496,7 @@ dependencies = [
 [[package]]
 name = "induction-protocol"
 version = "0.1.0"
+source = "git+https://github.com/orbsh/induction?branch=main#cd923ebec266c5f62bc5e6b8825b9b5e1e42de1b"
 dependencies = [
  "base64 0.22.1",
  "ciborium",
