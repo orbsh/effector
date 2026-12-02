@@ -400,7 +400,7 @@ pub enum HostOp {
     /// per ask — the alternative, a per-call store capability, has no git story (a git
     /// remote accepts a token or nothing), so it would be a second path for one kind and
     /// this path for the rest.
-    ResourceMaterial { kind: String, write: bool },
+    ResourceMaterial { kind: String, verb: String },
     /// `ctx.schema()`: the type's persisted `interface_schema` copy — the UPLOADED
     /// version, not a re-introspection (ADR-0027 / Phase 4.5b). Carries no argument:
     /// the frame names the instance, the instance names the type.
@@ -494,6 +494,41 @@ pub mod resource {
     /// Whether `kind` names a mechanism some node implements.
     pub fn is_kind(name: &str) -> bool {
         KINDS.contains(&name)
+    }
+
+    /// What an ask wants to do with the slice. The words are the SCRIPT's own (`get` / `publish`),
+    /// declared here so the plane's minting and the node's transfer cannot disagree about which
+    /// direction a request is — a wire boolean with no name is a fact both sides must remember,
+    /// and this vocabulary already exists on both of them.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Verb {
+        Get,
+        Publish,
+    }
+
+    impl Verb {
+        /// Parse the name a script wrote. An unknown verb is refused BY NAME, before anything is
+        /// minted: "not a get" is not the same request as "publish", and guessing would mint for
+        /// the wrong direction.
+        pub fn parse(name: &str) -> Result<Self> {
+            match name {
+                "get" => Ok(Verb::Get),
+                "publish" => Ok(Verb::Publish),
+                other => bail!("unknown resource verb `{other}` (get | publish)"),
+            }
+        }
+
+        pub fn as_str(self) -> &'static str {
+            match self {
+                Verb::Get => "get",
+                Verb::Publish => "publish",
+            }
+        }
+
+        /// Publishing is the direction that writes; the plane turns this into a grant's mode.
+        pub fn writes(self) -> bool {
+            matches!(self, Verb::Publish)
+        }
     }
 
     /// What an `archive` credential carries: a repository PASSWORD, and — when the repository sits

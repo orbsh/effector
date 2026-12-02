@@ -155,16 +155,22 @@ fn a_resource_ask_carries_the_kind_and_the_direction() {
     // because they describe ITS disk and it already holds them.
     let op = effector_protocol::HostOp::ResourceMaterial {
         kind: "object".into(),
-        write: true,
+        verb: "publish".into(),
     };
     assert_eq!(
         serde_json::to_string(&op).unwrap(),
-        r#"{"op":"resource_material","kind":"object","write":true}"#
+        r#"{"op":"resource_material","kind":"object","verb":"publish"}"#
     );
-    let back: effector_protocol::HostOp = serde_json::from_str(r#"{"op":"resource_material","kind":"git","write":false}"#).unwrap();
+    let back: effector_protocol::HostOp =
+        serde_json::from_str(r#"{"op":"resource_material","kind":"git","verb":"get"}"#).unwrap();
     assert!(
-        matches!(back, effector_protocol::HostOp::ResourceMaterial { ref kind, write: false } if kind == "git")
+        matches!(back, effector_protocol::HostOp::ResourceMaterial { ref kind, ref verb } if kind == "git" && verb == "get")
     );
+    // The direction has a NAME and one home: the plane and the node both parse it here, so
+    // "not a get" can never be read as "publish".
+    assert!(effector_protocol::resource::Verb::parse("publish").unwrap().writes());
+    assert!(!effector_protocol::resource::Verb::parse("get").unwrap().writes());
+    assert!(effector_protocol::resource::Verb::parse("write").is_err());
 }
 
 #[test]

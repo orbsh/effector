@@ -87,7 +87,7 @@ fn the_node_moves_the_bytes_the_plane_minted() {
             "resource.material".into(),
             Arc::new(move |arg: Value| {
                 assert_eq!(arg["kind"], "git", "the plane is asked for a mechanism");
-                assert_eq!(arg["write"], false, "a `get` is not a write");
+                assert_eq!(arg["verb"], "get", "the direction is a NAME, not a boolean");
                 Ok(json!({ "base": base, "credential": Value::Null, "mode": "ro" }))
             }) as HostFn,
         );

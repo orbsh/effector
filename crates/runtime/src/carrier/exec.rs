@@ -1207,11 +1207,9 @@ impl induction_host::HostOps for BridgeOps<'_> {
                 return Err("a resource op names `op` (`get` or `publish`), `kind` and `remote`"
                     .to_string());
             }
-            let write = match verb.as_str() {
-                "get" => false,
-                "publish" => true,
-                other => return Err(format!("unknown resource verb `{other}`")),
-            };
+            // One vocabulary, the protocol's: the carrier does not decide which words mean what.
+            let verb = effector_protocol::resource::Verb::parse(&verb)
+                .map_err(|e| e.to_string())?;
             // `ref` is the field's name in the op document; `at` is what the Spec calls it.
             let at = op
                 .get("ref")
@@ -1223,7 +1221,7 @@ impl induction_host::HostOps for BridgeOps<'_> {
                 .and_then(|v| v.as_str())
                 .map(std::path::PathBuf::from);
 
-            let minted = (mint)(serde_json::json!({ "kind": kind, "write": write }))
+            let minted = (mint)(serde_json::json!({ "kind": kind, "verb": verb.as_str() }))
                 .map_err(|e| e.to_string())?;
             let part = |k: &str| minted.get(k).and_then(|v| v.as_str());
             let spec = crate::resource::Spec::from_plane(&kind, part("mode").unwrap_or("r"), at.as_deref())

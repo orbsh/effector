@@ -677,10 +677,7 @@ fn build_host_bridge(
                     HostOpArm::Schema => HostOp::Schema,
                     HostOpArm::ResourceMaterial => HostOp::ResourceMaterial {
                         kind: gs("kind").as_str().unwrap_or_default().to_string(),
-                        write: arg
-                            .get("write")
-                            .and_then(|v| v.as_bool())
-                            .unwrap_or(false),
+                        verb: gs("verb").as_str().unwrap_or_default().to_string(),
                     },
                     HostOpArm::QueueSkipToHead => HostOp::QueueSkipToHead {
                         event: match &arg {
