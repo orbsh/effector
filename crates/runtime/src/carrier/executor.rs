@@ -660,6 +660,10 @@ fn spawn_executor(
         "steel" => Box::new(super::steel::SteelExecutor::new(host)?),
         #[cfg(feature = "python")]
         "python" => Box::new(super::python::PythonExecutor::new(host)?),
+        // score (ADR-0007): an embedded graph language, no process and no
+        // frame. The bridge becomes the top layer of the program's method
+        // table, so a step the language does not own is one host call.
+        "score" => Box::new(super::score::ScoreExecutor::new(host)?),
         // Induction (ADR-0035; the pipe protocol, ADR-0001): the source string
         // IS the argv (whitespace-separated, quoted-free — the spawn spec);
         // the child lives as long as the executor and runs the framed loop

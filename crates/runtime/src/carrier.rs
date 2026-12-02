@@ -190,6 +190,7 @@ pub mod executor;
 pub mod python;
 #[cfg(feature = "steel")]
 pub mod steel;
+pub mod score;
 
 /// Dispatch by declared language. Unknown language = error value, never a
 /// panic: the control plane declared it, the Effector only validates.
