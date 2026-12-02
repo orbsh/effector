@@ -677,8 +677,10 @@ fn spawn_executor(
         // process (ADR-0003 §1).
         "induction" => {
             let argv: Vec<String> = shellish_split(source);
-            Box::new(super::exec::InductionExecutor::spawn_encoded(
-                &argv, host, encoding,
+            Box::new(super::exec::InductionExecutor::open(
+                super::exec::Endpoint::Spawn(&argv),
+                host,
+                encoding,
             )?)
         }
         // exec (ADR-0035 — the bare cgi shape, NO protocol): one process

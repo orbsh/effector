@@ -128,6 +128,17 @@ struct Shared {
 /// The write side of the channel. The request channel and the reply channel are
 /// the same fd on the pipe shape (frames are self-describing) and two fifos on
 /// the nu adapter — two readers on one fifo race, measured (ADR-0035 §8).
+/// Where a booth's frames travel (ADR-0004 C1): the transport, named.
+///
+/// One implementation today — this host starts the guest and its EOF ends it. The enum exists
+/// so that fact is stated at the seam rather than implied by the code path: a `Connect` variant
+/// (a socket to a booth this host did not start, held by a lease) joins here, and nothing above
+/// it changes.
+pub enum Endpoint<'a> {
+    /// This host starts the child; the descriptor's EOF is its end (today's rule).
+    Spawn(&'a [String]),
+}
+
 enum Out {
     Pipes(ChildStdin),
     Fifo {
@@ -524,6 +535,22 @@ impl InductionExecutor {
     /// no CBOR codec in its stdlib — the entrance criterion routes it to
     /// JSON), so `nu` specs are asserted Json (a CBOR-declared nu booth
     /// is a declaration error, not a silent downgrade).
+    /// Where a booth's frames travel (ADR-0004 C1 — the transport seam).
+    ///
+    /// `Spawn` is the only shape today: this host starts the child and owns its descriptor.
+    /// A `Connect` variant (a socket to a booth someone else started, kept alive by a lease)
+    /// is the next implementation, and everything ABOVE this enum — the call surface, the
+    /// frame codec, the reader thread — stays as it is when it arrives. Naming the seam now
+    /// is what keeps "spawn a child" from being a fact other code quietly depends on.
+    pub fn open(
+        endpoint: Endpoint<'_>,
+        host: Option<&HostBridge>,
+        encoding: Encoding,
+    ) -> Result<Self> {
+        let Endpoint::Spawn(argv) = endpoint;
+        Self::spawn_encoded(argv, host, encoding)
+    }
+
     pub fn spawn_encoded(
         argv: &[String],
         host: Option<&HostBridge>,
