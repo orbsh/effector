@@ -689,6 +689,16 @@ fn spawn_executor(
         // this), stdout read whole as the result. Nothing survives the
         // call: iterate is an error value, no ctx channel exists, no
         // residency to sweep. The SKILL shape (user ruling 2026-09-28).
+        // A booth this host did NOT start, reached over a unix socket (ADR-0004 C2). The key
+        // names the TRANSPORT; the frames are still induction's, and `source` is the socket
+        // path rather than an argv. Joining transport to the language string is a shape C1
+        // still has to undo — recording it here keeps the second transport from being a
+        // second dispatch path in the meantime.
+        "induction-socket" => Box::new(super::exec::InductionExecutor::open(
+            super::exec::Endpoint::Connect(std::path::Path::new(source)),
+            host,
+            encoding,
+        )?),
         "exec" => {
             let argv: Vec<String> = shellish_split(source);
             Box::new(super::exec::OneShotExecutor::new(&argv, encoding))

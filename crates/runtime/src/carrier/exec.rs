@@ -58,7 +58,7 @@ use induction_protocol::{
 use serde_json::Value;
 use std::collections::HashMap;
 use std::ffi::CString;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{mpsc, Arc, Mutex};
@@ -137,10 +137,16 @@ struct Shared {
 pub enum Endpoint<'a> {
     /// This host starts the child; the descriptor's EOF is its end (today's rule).
     Spawn(&'a [String]),
+    /// A booth someone else started, reached over a unix socket. This host owns no process
+    /// here: there is no `Child` to kill and EOF is the peer going away, so the lifetime is
+    /// the lease's (ADR-0004 C2) — not the descriptor's.
+    Connect(&'a Path),
 }
 
 enum Out {
     Pipes(ChildStdin),
+    /// A connected booth's write side (ADR-0004 C2): a socket, not a child's stdin.
+    Stream(Box<dyn std::io::Write + Send>),
     Fifo {
         req: PathBuf,
         rep: PathBuf,
@@ -190,16 +196,8 @@ impl Shared {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         match &mut *out {
-            Out::Pipes(stdin) => {
-                match self.encoding {
-                    Encoding::Json => writeln!(stdin, "{frame}")
-                        .map_err(|e| anyhow!("induction carrier: write frame: {e}"))?,
-                    Encoding::Cbor => ciborium::ser::into_writer(frame, &mut *stdin)
-                        .map_err(|e| anyhow!("induction carrier: write cbor frame: {e}"))?,
-                }
-                stdin.flush()?;
-                Ok(())
-            }
+            Out::Pipes(stdin) => encode_into(stdin, self.encoding, frame),
+            Out::Stream(w) => encode_into(&mut **w, self.encoding, frame),
             Out::Closed => Err(anyhow!("induction carrier: executor channel closed")),
             Out::Fifo { req, rep } => {
                 let path = if host_reply { rep } else { req };
@@ -358,7 +356,7 @@ impl Shared {
 /// wake their request; ctx frames are answered here (the child is blocked on
 /// them, so any other order would deadlock a concurrent guest); anything else
 /// ends the channel for everybody.
-fn read_loop(shared: Arc<Shared>, mut reader: BufReader<std::process::ChildStdout>) {
+fn read_loop<R: std::io::BufRead>(shared: Arc<Shared>, mut reader: R) {
     loop {
         // The frame's JSON half, plus the opaque bytes it carried if any. A byte string is the
         // one CBOR value with no JSON counterpart, so it is LIFTED out of the tree instead of
@@ -547,8 +545,34 @@ impl InductionExecutor {
         host: Option<&HostBridge>,
         encoding: Encoding,
     ) -> Result<Self> {
-        let Endpoint::Spawn(argv) = endpoint;
-        Self::spawn_encoded(argv, host, encoding)
+        match endpoint {
+            Endpoint::Spawn(argv) => Self::spawn_encoded(argv, host, encoding),
+            Endpoint::Connect(path) => Self::connect_encoded(path, host, encoding),
+        }
+    }
+
+    /// Join a booth another host started: one unix socket, split into this side's writer and
+    /// reader. There is no `Child` here, so teardown has nothing to kill and the peer going away
+    /// is the only end this side can observe — which is why a connected booth needs a lease
+    /// (ADR-0004 C2) and why the spawn shape's EOF rule cannot be reused for it.
+    fn connect_encoded(
+        path: &Path,
+        host: Option<&HostBridge>,
+        encoding: Encoding,
+    ) -> Result<Self> {
+        let stream = std::os::unix::net::UnixStream::connect(path)
+            .map_err(|e| anyhow!("induction carrier: connect {}: {e}", path.display()))?;
+        let writer = stream.try_clone().map_err(|e| {
+            anyhow!("induction carrier: clone the socket {} : {e}", path.display())
+        })?;
+        Ok(Self::from_parts(
+            None,
+            Out::Stream(Box::new(writer)),
+            BufReader::new(stream),
+            None,
+            host,
+            encoding,
+        ))
     }
 
     pub fn spawn_encoded(
@@ -570,7 +594,7 @@ impl InductionExecutor {
         }
         let (child, stdin, reader) = spawn_child(argv, encoding)?;
         Ok(Self::from_parts(
-            child,
+            Some(child),
             Out::Pipes(stdin),
             reader,
             None,
@@ -581,10 +605,10 @@ impl InductionExecutor {
 
     /// Assemble the executor: one `Shared` for the calls and the reader, one
     /// owner for the process.
-    fn from_parts(
-        child: Child,
+    fn from_parts<R: std::io::BufRead + Send + 'static>(
+        child: Option<Child>,
         out: Out,
-        reader: BufReader<std::process::ChildStdout>,
+        reader: R,
         dir: Option<PathBuf>,
         host: Option<&HostBridge>,
         encoding: Encoding,
@@ -610,7 +634,7 @@ impl InductionExecutor {
         Self {
             shared,
             control: None,
-            child: Some(child),
+            child,
             dir,
             reader,
         }
@@ -662,7 +686,7 @@ impl InductionExecutor {
         // (nu never reads it — leaving it open only delays child exit).
         drop(stdin);
         Ok(Self::from_parts(
-            child,
+            Some(child),
             Out::Fifo { req, rep },
             reader,
             Some(dir),
@@ -1337,6 +1361,20 @@ fn table_fn<'a>(
 /// library branches on it (an env, not an appended argv: the fifo shape passes
 /// exactly [req rep] and a generated argument would break `def main`). The
 /// name is the protocol's own constant, not a literal kept here.
+/// One frame onto a byte channel, in the declared codec (ADR-0037 §2). Shared by the pipe write
+/// side and a connected booth's socket, so the codec has one home and a second transport cannot
+/// quietly speak a different one.
+fn encode_into(w: &mut dyn std::io::Write, encoding: Encoding, frame: &Value) -> Result<()> {
+    match encoding {
+        Encoding::Json => writeln!(w, "{frame}")
+            .map_err(|e| anyhow!("induction carrier: write frame: {e}"))?,
+        Encoding::Cbor => ciborium::ser::into_writer(frame, &mut *w)
+            .map_err(|e| anyhow!("induction carrier: write cbor frame: {e}"))?,
+    }
+    w.flush()?;
+    Ok(())
+}
+
 fn spawn_child(
     argv: &[String],
     encoding: Encoding,
