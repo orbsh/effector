@@ -107,5 +107,5 @@ cargo test
 
 - score `docs/adr/0001-a-name-is-a-method.md` —— 这个载体喂的接缝。
 - aura `docs/adr/0055-the-table-is-the-hosts.md` —— 谁填 bridge、这些名字指向什么。
-- gravity `docs/adr/0019-schematic-becomes-score.md` —— 谁写这些程序。
+- gravity `docs/adr/0019-gravity-submits-a-job.md` —— 谁写这些程序。
 - ADR-0004（载体和它们各自所在的盒子）：`score` 是进程内的盒子，与 `steel` 同类。

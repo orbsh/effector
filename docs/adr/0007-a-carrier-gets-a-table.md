@@ -108,5 +108,5 @@ cargo test
 
 - score `docs/adr/0001-a-name-is-a-method.md` — the seam this carrier feeds.
 - aura `docs/adr/0055-the-table-is-the-hosts.md` — who fills the bridge and what the names address.
-- gravity `docs/adr/0019-schematic-becomes-score.md` — who writes these programs.
+- gravity `docs/adr/0019-gravity-submits-a-job.md` — who writes these programs.
 - ADR-0004 (carriers and the box each one lives in): `score` is an in-process box, like `steel`.
