@@ -605,6 +605,7 @@ fn build_host_bridge(
             ("timer.cancel", HostOpArm::TimerCancel),
             ("queue.depth", HostOpArm::QueueDepth),
             ("queue.skip_to_head", HostOpArm::QueueSkipToHead),
+            ("schema", HostOpArm::Schema),
         ];
         for (name, arm) in ops {
             let tx = tx.clone();
@@ -672,6 +673,7 @@ fn build_host_bridge(
                                 .to_string(),
                         },
                     },
+                    HostOpArm::Schema => HostOp::Schema,
                     HostOpArm::QueueSkipToHead => HostOp::QueueSkipToHead {
                         event: match &arg {
                             serde_json::Value::String(s) => s.clone(),
@@ -832,6 +834,7 @@ enum HostOpArm {
     TimerCancel,
     QueueDepth,
     QueueSkipToHead,
+    Schema,
 }
 
 /// Per-hash code cache (ADR-0027): resolved bytes keyed by the asserted

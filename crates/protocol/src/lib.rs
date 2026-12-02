@@ -394,6 +394,10 @@ pub enum HostOp {
     QueueDepth { event: String },
     /// `ctx.queue.skip_to_head(event)`: advance THIS instance's cursor to the head.
     QueueSkipToHead { event: String },
+    /// `ctx.schema()`: the type's persisted `interface_schema` copy — the UPLOADED
+    /// version, not a re-introspection (ADR-0027 / Phase 4.5b). Carries no argument:
+    /// the frame names the instance, the instance names the type.
+    Schema,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

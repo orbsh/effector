@@ -138,6 +138,17 @@ fn a_queue_valve_names_one_event_and_nothing_else() {
 }
 
 #[test]
+fn a_schema_ask_names_no_argument() {
+    // The frame names the INSTANCE and the instance names the TYPE (ADR-0027), so the
+    // op carries nothing: an argument would be a second way to say which schema, and a
+    // second way is how the two faces drift apart.
+    assert_eq!(
+        serde_json::to_string(&effector_protocol::HostOp::Schema).unwrap(),
+        r#"{"op":"schema"}"#
+    );
+}
+
+#[test]
 fn capability_surface_carries_only_what_it_can_enforce() {
     // The surface answers "which carriers does this node carry, under which alias". The jail's
     // fs/network declarations left with the jail (effector ADR-0003 §1), so a default surface is
