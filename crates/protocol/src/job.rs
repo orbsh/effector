@@ -1,10 +1,11 @@
 //! A job: the unit a booth hands to the platform (ADR-0005).
 //!
-//! A job is an ENVELOPE, not a second plan. `schematic` owns what a plan is — a graph of steps —
-//! and this module never restates that: `JobSource::Plan` names a definition by hash and the run to
-//! advance, while `JobSource::Ops` is the degenerate case where the graph is a line. What a job adds
-//! is everything the graph cannot say: whose state the results become, how long the work is meant to
-//! live, what it is allowed to touch, and how it fails.
+//! A job is an ENVELOPE around a set of calls, and nothing more. It names no graph language: the
+//! calls are `ToolCall`s, the order IS the dependency, and whether a call is answered by a Python
+//! program, a child process or a graph interpreter is the node's business, decided by the type the
+//! call addresses (ADR-0002/0004). What the envelope adds is everything a call cannot say about
+//! itself: whose state the results become, how long the work is meant to live, what it is allowed
+//! to touch, and how it fails.
 //!
 //! What a job deliberately does NOT say:
 //!
@@ -35,8 +36,10 @@ pub struct Job {
     /// that needs no user identity to be expressible.
     #[serde(default)]
     pub scope: Scope,
-    /// What to run.
-    pub source: JobSource,
+    /// The calls, in order. Order IS the dependency — there is no separate edge list, because an
+    /// edge list would be a graph language, and the envelope deliberately has none: a caller that
+    /// wants a graph calls a booth that runs one.
+    pub ops: Vec<Op>,
     /// What it may touch. An op reaching for anything not declared here is a defect in the job,
     /// not a capability of the executor.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -111,17 +114,6 @@ pub enum Scope {
     /// carried one would force it to. Who the work is FOR is booth business — it travels in the
     /// op's `args`, where the booth's own code reads it, and the platform never learns it.
     Shared,
-}
-
-/// What a job runs.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum JobSource {
-    /// A few calls, in order. The graph is a line, and no plan document exists to reference.
-    Ops { ops: Vec<Op> },
-    /// A definition that lives elsewhere: the hash of the plan as submitted, and the run to
-    /// advance. `schematic` keeps its own authority over what those mean.
-    Plan { plan_hash: String, run: String },
 }
 
 /// One call plus the two things a raw `ToolCall` cannot say about itself.
@@ -242,16 +234,14 @@ mod tests {
             id: "job-1".to_string(),
             booth: "gravity/model-1".to_string(),
             scope: Scope::default(),
-            source: JobSource::Ops {
-                ops: vec![Op {
-                    call: call("gravity/model-1"),
-                    needs: Need {
-                        store: true,
-                        ..Need::default()
-                    },
-                    on_error: OnError::default(),
-                }],
-            },
+            ops: vec![Op {
+                call: call("gravity/model-1"),
+                needs: Need {
+                    store: true,
+                    ..Need::default()
+                },
+                on_error: OnError::default(),
+            }],
             placement: Placement::Any,
             attachments: Vec::new(),
             resources: vec![ResourceReq {
@@ -277,39 +267,11 @@ mod tests {
         let lean = serde_json::json!({
             "id": "job-2",
             "booth": "gravity/model-1",
-            "source": { "kind": "ops", "ops": [] }
+            "ops": []
         });
         let parsed: Job = serde_json::from_value(lean).expect("defaults apply");
         assert_eq!(parsed.scope, Scope::Turn);
         assert!(parsed.resources.is_empty());
-    }
-
-    #[test]
-    fn a_plan_job_names_the_definition_and_never_restates_it() {
-        let job = Job {
-            id: "job-3".to_string(),
-            booth: "gravity/model-1".to_string(),
-            scope: Scope::Shared,
-            source: JobSource::Plan {
-                plan_hash: "deadbeef".to_string(),
-                run: "run-7".to_string(),
-            },
-            resources: Vec::new(),
-            placement: Placement::Labels {
-                labels: vec!["u101:laptop".to_string()],
-            },
-            attachments: Vec::new(),
-        };
-        let text = serde_json::to_string(&job).expect("serializes");
-        assert!(
-            text.contains("\"plan_hash\":\"deadbeef\"") && text.contains("\"run\":\"run-7\""),
-            "the reference is the whole of what a plan job says: {text}"
-        );
-        let back: Job = serde_json::from_str(&text).expect("deserializes");
-        assert_eq!(
-            serde_json::to_value(&back).expect("value"),
-            serde_json::to_value(&job).expect("value")
-        );
     }
 
     #[test]
@@ -332,13 +294,11 @@ mod tests {
             id: "job-1".to_string(),
             booth: "gravity/turn-7".to_string(),
             scope: Scope::Turn,
-            source: JobSource::Ops {
-                ops: vec![Op {
-                    call: call("runner/execute"),
-                    needs: Need::default(),
-                    on_error: OnError::default(),
-                }],
-            },
+            ops: vec![Op {
+                call: call("runner/execute"),
+                needs: Need::default(),
+                on_error: OnError::default(),
+            }],
             resources: Vec::new(),
             placement: Placement::Any,
             attachments: vec![Attachment {
@@ -401,13 +361,11 @@ mod tests {
             id: "job-2".to_string(),
             booth: "gravity/turn-8".to_string(),
             scope: Scope::Turn,
-            source: JobSource::Ops {
-                ops: vec![Op {
-                    call: call("runner/execute"),
-                    needs: Need::default(),
-                    on_error: OnError::default(),
-                }],
-            },
+            ops: vec![Op {
+                call: call("runner/execute"),
+                needs: Need::default(),
+                on_error: OnError::default(),
+            }],
             resources: Vec::new(),
             placement: Placement::Any,
             attachments: Vec::new(),

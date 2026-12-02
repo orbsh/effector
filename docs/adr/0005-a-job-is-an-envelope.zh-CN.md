@@ -15,29 +15,24 @@
 
 | 词 | 是什么 | 在哪 |
 |---|---|---|
-| `Plan` | 定义：步骤、类型、边的图 | `schematic`（plan 是图） |
-| `Run` | 一次执行的那条日志，只追加 | `schematic`（run 是 append log） |
+| `Plan` | 定义：步骤、类型、边的图 | `score`（plan 是图） |
+| `Run` | 一次执行的那条日志，只追加 | `score`（run 是 append log） |
 | turn | 摊位的一次请求与回答 | aura / gravity |
 
 本记录要的那个东西需要第四个词，而它不是"plan"：plan 已经是定义的意思，而摊位把**同一份** plan 提交两次，跟把 plan 定义一次是两个不同的行为。
 
 ## 决定
 
-**裁决 —— 摊位交给平台的单位是 JOB。Job 是一个信封：它按引用指明跑什么（而不是重新定义），指明它能碰什么，以及结果算谁的状态。**
+**裁决 —— 摊位交给平台的单位是 JOB。Job 是一个装着若干次调用的信封：它指明跑什么、能碰什么、结果算谁的状态。它不认任何图语言 —— 想要图，就去调一个 body 是图的摊位。**
 
 ```rust
 struct Job {
     id: JobId,              // 幂等键：重放的提交只跑一次
     booth: InstanceKey,     // 结果算谁的状态
     scope: Scope,           // Turn | Shared
-    source: JobSource,      // 跑什么
+    ops: Vec<Op>,           // 调用，按序：顺序本身就是依赖
     resources: Vec<ResourceReq>,
     placement: Placement,   // Any | Labels([...])
-}
-
-enum JobSource {
-    Ops(Vec<Op>),                            // 几次调用，没有图
-    Plan { plan_hash: String, run: RunId },  // schematic 的定义 + 要推进的那次 run
 }
 
 struct Op {
@@ -53,7 +48,7 @@ struct ResourceReq {
 }
 ```
 
-1. **Job 引用 plan，从不复述它。** `JobSource::Plan` 带 `plan_hash` 与要推进的 run，于是 schematic 始终是"plan 是什么"的唯一权威，`Step` 保持原义（图上的一个节点），而 `Op` 是 Job 自己的东西：一次带 ctx 与失败策略的调用。带 `Ops` 的 Job 只是"图退化成一条线"的那种 Job。
+1. **Job 装的是调用，信封里没有任何认识语言的东西。** 这些调用是 `ToolCall` —— 平台一直都在调度的那个形状 —— 它们的**顺序就是依赖**，所以信封不需要边表。一次调用跑的是 Python、子进程还是图解释器，由它指名的类型决定（ADR-0002/0004），那是节点的事，不是信封的事。图从和其它程序同一扇门进来：作为某个摊位的 body，被某个 op 调用。（本记录原先还有第二个变体 `JobSource::Plan { plan_hash, run }`，理由是 job 应该引用定义而不是复述它。它于 2026-12-01 被撤回 —— 见勘误 —— 因为一个指名图语言的变体就是把那种语言塞进了信封，而且推进一次 run 是长期的事，job 的 realm 却是一次性的。）
 
 2. **Job 不决定在哪儿跑、跑多久。** 选点是 realm 的事（按声明的能力、标签与就近）；生命周期是节点的 `LeaseConfig`（`idle_secs`、`max_idle_secs`、`exit_on_disconnect`）；编码按腿协商。Job 只声明 `scope`（Turn 或 Shared），因为 scope 是工作本身的事实，而 `Turn` 正是"一次性执行"可以被表达而不必特判的原因。
 
@@ -67,7 +62,7 @@ struct ResourceReq {
 
 5. **Job 的帧说明自己属于哪个 Job、哪个 op。** 摊位本来就在为它自己那一轮发帧；Job 回来的帧是同一条通道上的第二条流，没有标识的话，摊位分不清自己看到的是什么。
 
-6. **附件承载 job 需要、但本身不表达的东西。** `Job::attachments` 是一串 `{name, media, bytes}`：一个通用槽位，对本 crate 不透明。它存在的理由很具体 —— 一个要跑"提交时才定义的类型"的 job（从库里取出的 SKILL、图里的节点）无法只在 `ops` 里说清它们，而远程提交也没有别的地方放这些定义。它之所以是附件而不是 `JobSource` 的一个变体，是因为变体会让信封学会填它那一方的词汇（body、storage schema）；附件只让信封学会"有东西随这个 job 旅行"，含义留在填它的那一侧。
+6. **附件承载 job 需要、但本身不表达的东西。** `Job::attachments` 是一串 `{name, media, bytes}`：一个通用槽位，对本 crate 不透明。它存在的理由很具体 —— 一个要跑"提交时才定义的类型"的 job（从库里取出的 SKILL、图里的节点）无法只在 `ops` 里说清它们，而远程提交也没有别的地方放这些定义。它之所以是附件而不是一个有类型的字段，是因为字段会让信封学会填它那一方的词汇（body、storage schema）；附件只让信封学会"有东西随这个 job 旅行"，含义留在填它的那一侧。
 
    三条规则防止这个槽位变成跨越边界（那道边界本该只有帧能穿过）的无类型侧信道：由**派单者**填写 —— 摊位不能把不属于它这次提交的定义塞给 realm；**接收方**封顶总额，超出即拒；不认识的 `name` 或 `media` 一律**拒绝**，绝不静默跳过 —— 没到达的定义不能让 job 看起来健康。
 
@@ -76,7 +71,7 @@ struct ResourceReq {
 - **realm 持有 job 行。** Job 先是数据，然后才是工作：可查、可重试、可重放 —— 把 spawn spec 塞在分发层里的做法从来给不了这些。行是 `(id, attempt, state)` 加 Job 文档，与 k10r 已有的 run 表同形。
 - **摊位只多一个动词。** `ctx.plan(job)`（动词名仍待定）提交并返回一个流句柄；结果走 induction-guest 已有的 iterate 面（`IterateStart`/`Next`/`Dispose`），不引入新的流概念。
 - **`Body::Script` 的 spawn spec 要搬出分发层。** 本记录不执行这次搬迁；它只是指出 `language`、`entry`、`code` 属于 Job，于是搬迁有了目的地。
-- **schematic 是载体，不是这个类型的依赖。** `JobSource::Plan` 用 hash 与 run id 指认，至于节点是否用规划中的 `plan` 载体臂去跑，是节点的事。
+- **图语言是载体，不是这个类型的依赖。** 图和其它程序一样进来 —— 作为某个摊位的 body，由 op 指名的类型声明 —— 于是这个信封没有任何变体需要学会"图是什么"。
 - **编译进宿主的 `Body::Rust` 变成一个带代价的选择。** 以 Job 形态发布的 body 可以不重编译平台就改变；编译进去的不能。本记录不禁止编译形态 —— 只是把它从"唯一办法"降为"例外"。
 
 ## 允许嵌套，而且这正是它的意义
@@ -93,6 +88,15 @@ Job 可以再提交 Job：gravity 执行那种"步骤本身就是摊位调用"�
 
 仍待定：ctx 面上的确切拼写（`ctx.dispatch(job)`），以及摊位能否在"一轮之外"派单。
 
+## 勘误（2026-12-01）—— 图语言是 `score`
+
+`schematic` 不再作为 plan 与 run 的所有者；`score` 是它的后继，也是平台面向的图语言 —— 图优先，图本体是制品，文本只是生成它的一种来源。随换代移动的正是信封本身的形状 —— 见下一条，那个"引用"变体是被撤回而不是被承载。对下一个读者有意义的是：
+
+- **`JobSource::Plan` 是被撤回，而不是被推迟。** 纸上它是语言中立的 —— 一个哈希加一个 run id —— 但它存在的唯一理由是"job 的工作列表可以由某种图语言产生"，于是信封就学会了"存在这样一门语言，而且平台听它的"。第二个理由是生命周期错配：run 是长期存在（有 journal、可以续跑），而 job 的 realm 是一次性的、结束即销毁，把"推进 run 7"放进那个作用域，等于让长寿之物的推进权挂在短命之物的寿命上。
+- **图改走哪里**：一个 body 是 score 程序的摊位，像任何别的摊位一样被 op 调用；它的操作解析成调用（`ctx.invoke {type, key, handler}`），进度以帧的形式出去。本记录预言过的 `plan` 载体臂就是这个摊位，而它不需要信封里有任何变体才能存在。
+
+gravity 今天的代码仍然在调 `schematic`；那是 gravity 自己的台账，而本记录不再把那套库当作词汇的所有者。
+
 ## 相关记录
 
-effector ADR-0002（摊位是一个 body）、ADR-0003（环境模型 —— 租约与容器形态）、ADR-0004（载体是一个接口）、gravity ADR-0011（组合是图 —— schematic 的 `Plan`/`Run`）、gravity ADR-0013（编码是传输轴）。
+effector ADR-0002（摊位是一个 body）、ADR-0003（环境模型 —— 租约与容器形态）、ADR-0004（载体是一个接口）、gravity ADR-0011（组合是图 —— `Plan`/`Run`）、gravity ADR-0013（编码是传输轴）。

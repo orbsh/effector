@@ -420,7 +420,7 @@ pub struct HostResult {
 mod job;
 
 pub use job::{
-    Attachment, Job, JobSource, Mode, Need, OnError, Op, Placement, ResourceKind, ResourceReq,
+    Attachment, Job, Mode, Need, OnError, Op, Placement, ResourceKind, ResourceReq,
     Scope,
 };
 
