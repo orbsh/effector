@@ -1181,6 +1181,20 @@ impl induction_host::HostOps for BridgeOps<'_> {
         })
     }
 
+    /// `ctx.dispatch` (aura ADR-0056): the arm name is the bridge key, like every
+    /// other arm — the host decides what a job is, and this carrier only carries it.
+    fn dispatch<'a>(&'a self, job: &'a Value) -> induction_host::OpsFuture<'a> {
+        let f = self.bridge.functions.get("dispatch").cloned();
+        let job = job.clone();
+        Box::pin(async move {
+            let f = f.ok_or_else(|| {
+                "induction carrier: this host offers no `dispatch` (no job door bridged)"
+                    .to_string()
+            })?;
+            (f)(job).map_err(|e| e.to_string())
+        })
+    }
+
     fn emit(&self, event: &str, data: &Value) -> Result<(), String> {
         let f = self
             .bridge
