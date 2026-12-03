@@ -154,11 +154,27 @@ impl super::executor::Executor for ScoreExecutor {
             .map_err(|e| anyhow::anyhow!("score answer `{answer}` does not cross as JSON: {e}"))
     }
 
-    /// A graph has one value, not a stream: the envelope-mode seam is real for
-    /// carriers that produce items, and lying about it here would make the
-    /// framework ask a second time for something that cannot exist.
-    fn iterate(&mut self, _op: StreamOp) -> ExecResult {
-        anyhow::bail!("score has no stream: one call, one value")
+    /// A graph has one value, and the unified seam still has to be answered
+    /// (ADR-0036): a plain Start crosses as a stream of length one —
+    /// `{done: true, value}` — which is what every non-generator carrier
+    /// answers. Refusing the verb instead would make a score booth unreachable
+    /// from the host that only speaks it.
+    ///
+    /// `Next` refuses because there is nothing to pull: one value, delivered
+    /// once. `Dispose` succeeds because there is nothing to abandon — and a
+    /// teardown that returned an error would report a failure that did not
+    /// happen.
+    fn iterate(&mut self, op: StreamOp) -> ExecResult {
+        match op {
+            StreamOp::Start { handler, args, .. } => {
+                let value = self.call(&handler, &args)?;
+                Ok(serde_json::json!({ "done": true, "value": value }))
+            }
+            StreamOp::Next { .. } => anyhow::bail!(
+                "score has no stream to pull: the graph answered once, in its Start"
+            ),
+            StreamOp::Dispose { .. } => Ok(serde_json::json!({ "done": true })),
+        }
     }
 
     fn as_any(&mut self) -> &mut dyn std::any::Any {
