@@ -2694,7 +2694,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 [[package]]
 name = "score-core"
 version = "0.0.0"
-source = "git+https://github.com/orbsh/score?branch=main#d221e9ca101ba1e9e2d8d9dd4ddf481a0c70cfe0"
+source = "git+https://github.com/orbsh/score?branch=main#e979266bdec8fd9da078c62eec9c94011b3b9a4b"
 
 [[package]]
 name = "security-framework"

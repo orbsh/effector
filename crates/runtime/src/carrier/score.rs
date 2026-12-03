@@ -32,9 +32,9 @@ impl score_core::MethodTable for Bridge {
         let mut out: Vec<score_core::Interface> = self
             .functions
             .keys()
-            .map(|name| score_core::Interface::new(name, Vec::new(), score_core::Ty::Any))
+            .map(|name| score_core::Interface::new(name, Vec::new(), score_core::Ty::Dyn))
             .collect();
-        out.push(score_core::Interface::new("*", Vec::new(), score_core::Ty::Any));
+        out.push(score_core::Interface::new("*", Vec::new(), score_core::Ty::Dyn));
         out
     }
 
