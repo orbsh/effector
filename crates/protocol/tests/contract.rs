@@ -149,6 +149,23 @@ fn a_schema_ask_names_no_argument() {
 }
 
 #[test]
+fn a_dispatch_carries_the_envelope_whole() {
+    // aura ADR-0056: the job's shape is the control plane's rule, so the node carries
+    // the envelope as data and the wire says nothing about what is inside it. The
+    // submitting booth in that payload is the door's to overwrite (it is the caller's
+    // claim, and the caller does not name whose state the results become).
+    let job = serde_json::json!({ "id": "j1", "booth": "someone/else", "ops": [] });
+    let op = effector_protocol::HostOp::Dispatch { job: job.clone() };
+    assert_eq!(
+        serde_json::to_string(&op).unwrap(),
+        r#"{"op":"dispatch","job":{"booth":"someone/else","id":"j1","ops":[]}}"#
+    );
+    let back: effector_protocol::HostOp =
+        serde_json::from_str(&serde_json::to_string(&op).unwrap()).unwrap();
+    assert!(matches!(&back, effector_protocol::HostOp::Dispatch { job: j } if *j == job));
+}
+
+#[test]
 fn a_resource_ask_carries_the_kind_and_the_direction() {
     // The plane mints, the node moves (ADR-0003 §1). The wire carries the KIND and whether
     // this ask writes; the ref, the mount and the remote name stay on the node's side,

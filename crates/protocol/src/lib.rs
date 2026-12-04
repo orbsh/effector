@@ -376,6 +376,16 @@ pub enum HostOp {
         event: String,
         data: serde_json::Value,
     },
+    /// `ctx.dispatch` over the wire (aura ADR-0056): the job envelope exactly as the
+    /// script assembled it, carried as DATA — the node never parses it, the control
+    /// plane's door does. The submitting booth in that payload is IGNORED and filled
+    /// from the routed instance: a caller does not name whose state the results
+    /// become (ADR-0056 §1). Answers the `JobOutcome`, or an error string when the
+    /// realm this booth lives in was itself minted for a job (a temporary realm has
+    /// no door, which is what keeps nesting bounded).
+    Dispatch {
+        job: serde_json::Value,
+    },
     /// `ctx.timer.register` over the wire (ADR-0016 §3b): the remote booth asks the
     /// control plane's wheel for a wake. `at_ms` is a DELAY from now — the caller
     /// computes it, exactly as the script face does — and `durable` picks the tier
