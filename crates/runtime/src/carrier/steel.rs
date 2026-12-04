@@ -368,6 +368,9 @@ fn register_ctx_stubs(engine: &mut Engine) {
         "ctx.resource",
         "ctx.schema",
         "ctx.emit",
+        // aura ADR-0056: the verb that hands a job to the realm. The stub keeps a
+        // source that dispatches loadable at introspection, exactly like the rest.
+        "ctx.dispatch",
         "ctx.queue.depth",
         "ctx.queue.skip_to_head",
         "ctx.timer.register",

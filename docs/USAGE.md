@@ -269,13 +269,13 @@ The mapping from script function to wire op:
 | `ctx.store` | `store_emit` | `instruction` — one okm Collection instruction, carried as data (`{"collection": …, "op": …, …}` as the script wrote it; the control plane executes it against the type's own storage plan) |
 | `ctx.resource` | — (local) | `{op: "get"\|"publish", kind, remote, mount?}` — the NODE asks the plane for one transfer's material and moves the bytes itself, so no host op rides the wire. The script receives a locator: a path for `get`, the reference the store minted for `publish`. The credential the transfer spent never crosses into the guest |
 | `ctx.emit` | `emit` | `event`, `data` — the control plane resolves routes in its realm; fire-and-forget on the business plane, still request/response at the frame layer (the answer is Null) |
+| `ctx.dispatch` | `dispatch` | `job` — the envelope exactly as the script assembled it, carried as data (which fields a job has is the control plane's rule, not the node's). The submitting `booth` in it is overwritten from the routed instance: a caller does not name whose state the results become (aura ADR-0056 §1). Answers the `JobOutcome`; a realm minted for a job has no door and refuses |
 
-**Remote-plane scope (ADR-0043 sync note)**: the wire carries the arms above —
-`timer.register/cancel`, `queue.depth/skip_to_head`, `stop.poll/clear` (stage one of
-a stop, aura ADR-0047), and `schema` are in-process-carrier members without remote arms yet. A remote booth calling
-them gets an unbound name (steel: load failure; python: AttributeError) —
-not a silent no-op. They join the wire the same way `emit` did: protocol
-enum arm + control-plane resolver + effector binding, one wave.
+**Remote-plane scope (ADR-0043 sync note)**: the wire carries every arm in the table
+above. `stop.poll` / `stop.clear` (stage one of a stop, aura ADR-0047) ride the
+induction frame rather than this table, because they are answered by the process that
+supervises the activation. A name that is in neither place is unbound — steel: load
+failure, python: AttributeError — never a silent no-op.
 
 ```json
 {

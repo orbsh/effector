@@ -158,12 +158,9 @@ Effector 启动顺序：
 | `ctx.store` | `store_emit` | `instruction` —— 一条 okm Collection 指令，作为数据承载（脚本写出的 `{"collection": …, "op": …, …}` 原样；控制端按该类型自己的存储计划执行） |
 | `ctx.resource` | —（本地） | `{op: "get"\|"publish", kind, remote, mount?}` —— 由**节点**向平面要一次传输的材质，并自己搬字节，因此线上没有对应的 host op。脚本收到的是一个位置：`get` 给路径，`publish` 给 store 铸出的引用。这次传输花掉的那份凭证不会进入 guest |
 | `ctx.emit` | `emit` | `event`、`data` —— 控制端在自己的 realm 解析路由；业务面 fire-and-forget，帧层仍是请求/应答（成功应答为 Null） |
+| `ctx.dispatch` | `dispatch` | `job` —— 脚本组好的信封原样，作为数据搬运（job 有哪些字段是控制端的规则，不是节点的）。其中的 `booth` 由被路由到的实例覆写：调用方不指定结果算谁的状态（aura ADR-0056 §1）。应答是 `JobOutcome`；为 job 铸出的 realm 没有门，会拒绝 |
 
-**远程面范围（ADR-0043 同步注记）**：线上承载上表各臂——`timer.register/cancel`、
-`queue.depth/skip_to_head`、`stop.poll/clear`（停止的一级，aura ADR-0047）、`schema`
-目前是进程内 carrier 的成员，尚无远程臂。远程摊位
-调用它们得到的是未绑定名（steel：加载失败；python：AttributeError）——不是静默 no-op。
-它们以 `emit` 同样的方式上线：协议 enum 臂 + 控制端 resolver + effector 绑定，一波完成。
+**远程面范围（ADR-0043 同步注记）**：线上承载上表每一个臂。`stop.poll` / `stop.clear`（停止的一级，aura ADR-0047）走 induction 帧而不是这张表，因为它们由监督这个激活的进程回答。两处都没有的名字就是未绑定名——steel：加载失败，python：AttributeError——永远不会静默 no-op。
 
 ```json
 {
