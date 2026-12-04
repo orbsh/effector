@@ -13,6 +13,8 @@ The decisions live in `docs/adr/`, the design in the wiki (`stateless-agent-arch
 
 - [x] 3 — Outbound registration: a node dials the plane, holds the connection, tasks ride down it — 2026-09-16 — [ADR-0002](adr/0002-signed-register.md); its signed handshake was replaced by a dial token, [ADR-0003](adr/0003-environment-model.md) §3
 - [x] 4 — Operation dispatch: a node receives a `CodeRef`, never a skill — 2026-11-09 — ADR-0027 (aura)
+  - [x] the host-op table covers the whole ctx surface (2026-12-04): `dispatch` joins `emit`, `invoke`, the iterate verbs, store, timers, queues, resources and schema — the job envelope travels as DATA (its shape is the control plane's rule) and the submitting `booth` is the door's to overwrite (aura ADR-0056). The induction carrier already answered the arm (`carrier/exec.rs::dispatch`), so only the wire was missing
+  - [x] the score front end is its own crate (2026-12-04): `score-lang` parses (`score_lang::parse`) and `score-core` keeps the graph, the tables and the run, so the carrier's `load` follows both and `validate_with` takes `&mut Graph`
 - [x] 4.5 — Host-side storage — WITHDRAWN 2026-09-20 — ADR-0010 (okm)
 - [ ] 5 — Scope constraints: the `Host` class's coarse grant — [ADR-0003](adr/0003-environment-model.md) §1 — not blocking
 - [ ] 6 — Data-path discipline: the plane carries instructions and result summaries, artifacts stay on the node — [ADR-0003](adr/0003-environment-model.md) §8, gravity ADR-0012 — not blocking

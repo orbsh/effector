@@ -108,12 +108,13 @@ fn empty_graph() -> score_core::Graph {
 
 impl super::executor::Executor for ScoreExecutor {
     fn load(&mut self, source: &str) -> anyhow::Result<()> {
-        let graph = score_core::parse(source).map_err(|e| anyhow::anyhow!("score load: {e}"))?;
+        let mut graph = score_lang::parse(source).map_err(|e| anyhow::anyhow!("score load: {e}"))?;
         // The table is the realm's, so this is the check that can be made here:
         // every step is typed by the interface of the layer that will answer it.
         // Existence is not asked (score ADR-0001 §3) — a name the table has not
-        // got fails at the firing, naming the node.
-        score_core::validate_with(&graph, &self.methods)
+        // got fails at the firing, naming the node. The check takes the graph by
+        // `&mut` because the front end settles its own bookkeeping in place.
+        score_core::validate_with(&mut graph, &self.methods)
             .map_err(|e| anyhow::anyhow!("score load: {e}"))?;
         self.graph = graph;
         Ok(())
