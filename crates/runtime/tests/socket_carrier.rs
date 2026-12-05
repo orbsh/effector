@@ -191,3 +191,63 @@ fn a_lease_releases_an_idle_connection_and_the_next_call_dials_again() {
     assert!(sock.exists(), "the carrier does not own the booth's lifetime");
     let _ = std::fs::remove_file(&sock);
 }
+
+/// The resident booth (ADR-0004 C2's other end): a process that outlives the connections it
+/// serves, holding nothing across them.
+///
+/// The lease and this shape are one mechanism seen from two sides. The carrier releases an idle
+/// connection; the booth's per-connection state dies with it; the next call dials and gets a
+/// guest that starts from nothing. `bump` answering 1 twice is that chain, end to end — a
+/// process-wide counter would answer 2 the second time and look perfectly healthy while
+/// leaking one user's state into another's connection.
+#[test]
+fn a_resident_booth_serves_a_second_connection_with_fresh_state() {
+    let sock = PathBuf::from(format!("/tmp/eff-resident-{}.s", std::process::id()));
+    let _ = std::fs::remove_file(&sock);
+    let mut booth = Command::new(bin("resident_booth"))
+        .arg(&sock)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("start the resident booth");
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !sock.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(sock.exists(), "the resident booth bound its socket");
+
+    let lease = Duration::from_millis(200);
+    let bridge = HostBridge::default();
+    let mut exec = InductionExecutor::open(
+        Endpoint::Connect {
+            path: &sock,
+            lease: Some(lease),
+        },
+        Some(&bridge),
+        induction_protocol::Encoding::Json,
+    )
+    .expect("dial the resident booth");
+
+    let first = exec.call("bump", &json!({})).expect("first connection");
+    assert_eq!(first["calls"], 1, "a fresh guest starts at one");
+
+    // Idle past the lease: the carrier releases, the booth's connection thread ends, and the
+    // guest that held this counter is gone. The NEXT call is a new connection — the booth is
+    // still up, which is what "resident" buys.
+    std::thread::sleep(lease * 4);
+
+    let second = exec.call("bump", &json!({})).expect("second connection");
+    assert_eq!(
+        second["calls"], 1,
+        "state is per connection: the released connection took its guest with it"
+    );
+
+    let echoed = exec.call("echo", &json!({ "say": "still serving" })).unwrap();
+    assert_eq!(echoed["echo"]["say"], "still serving");
+
+    drop(exec);
+    let _ = booth.kill();
+    let _ = booth.wait();
+    let _ = std::fs::remove_file(&sock);
+}

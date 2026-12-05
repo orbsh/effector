@@ -167,7 +167,9 @@ C2 的后一半落地了，而且没有动协议：租约是本侧给的承诺�
 - **续租就是工作本身。** `exchange` 进出在飞计数，等答案的循环每个 tick 续租，读线程每收到一帧续租 —— 所以长调用与长拉流不会被误判为沉默，而只是两轮之间安静的摊位会准时被释放。
 - **旋钮。** `induction-socket` 语言键读 `EFFECTOR_LEASE_MS`（默认 60000；`0` 表示一直持有到载体被丢弃）。想要别的生命周期的调用方直接把它传给 `Endpoint::Connect`。
 
-仍然缺的、且写在这里也不会变小的是：服务那个套接字的**常驻摊位**（见证仍是测试里的中转，`socket_carrier::a_lease_releases_an_idle_connection_and_the_next_call_dials_again`），以及**调用进行中**的对端死亡 —— 在飞的调用持有租约，所以调用中途不再作答的对端仍由停止路径或写失败发现，而不是由过期发现。
+同一机制的摊位那一端也进来了，而且是一个小例子而不是一个服务：`crates/runtime/examples/resident_booth.rs` 在套接字上 accept，并给**每条连接它自己的 guest**（`induction_guest::Guest::serve_stream`）—— 一连接一 guest 正是载体那次释放有意义的原因，因为状态跟着连接走。见证是 `socket_carrier::a_resident_booth_serves_a_second_connection_with_fresh_state`：`bump` 答 1，租约释放空闲连接，新连接上 `bump` 又答 1。进程级的计数器会答 2，看起来很健康，同时把一个客户端的状态漏进下一个。
+
+仍然开着的只有**调用进行中**的对端死亡：在飞的调用持有租约，所以调用中途不再作答的摊位仍由停止路径或写失败发现，而不是由过期发现。
 
 ## 相关记录
 

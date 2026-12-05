@@ -167,7 +167,9 @@ C2's second half landed, and it landed without touching the protocol: the lease 
 - **Renewal is the work itself.** `exchange` enters/leaves the in-flight count, the answer wait renews every tick, and the reader renews on every frame — so a long call or a long stream pull is never mistaken for silence, and a booth that is merely quiet between turns is released on time.
 - **The knob.** The `induction-socket` language key reads `EFFECTOR_LEASE_MS` (default 60000; `0` holds the connection until the carrier is dropped). A caller that wants a different lifetime passes it to `Endpoint::Connect` directly.
 
-What is still missing, and is not smaller for being named here: the RESIDENT booth that serves that socket (the witness is still a relay in the test, `socket_carrier::a_lease_releases_an_idle_connection_and_the_next_call_dials_again`), and the dead-peer case DURING a call — a call in flight holds the lease, so a peer that stops answering mid-call is still discovered by the stop path or by a failed write, not by expiry.
+The booth's end of the same mechanism is in, and it is a small example rather than a service: `crates/runtime/examples/resident_booth.rs` accepts on a socket and hands each connection its OWN guest (`induction_guest::Guest::serve_stream`) — one guest per connection is what makes the carrier's release mean something, because the state goes with it. `socket_carrier::a_resident_booth_serves_a_second_connection_with_fresh_state` is the witness: `bump` answers 1, the lease releases the idle connection, and `bump` answers 1 again on the new one. A process-wide counter would answer 2 and look healthy while leaking one client's state into the next.
+
+What is still open is the peer that goes quiet DURING a call: an in-flight call holds its lease, so a booth that stops answering mid-call is still discovered by the stop path or by a failed write, not by expiry.
 
 ## Related records
 
