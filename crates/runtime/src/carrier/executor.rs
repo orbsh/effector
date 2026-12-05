@@ -658,6 +658,17 @@ fn lease_from_env() -> Option<std::time::Duration> {
     (ms > 0).then(|| std::time::Duration::from_millis(ms))
 }
 
+/// How long one call on a connected booth may wait, in milliseconds. Unset or
+/// `0` waits as long as the caller does, which is the honest default: a turn can
+/// think for minutes, and only the caller knows how long it will wait.
+fn deadline_from_env() -> Option<std::time::Duration> {
+    std::env::var("EFFECTOR_CALL_DEADLINE_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|ms| *ms > 0)
+        .map(std::time::Duration::from_millis)
+}
+
 fn spawn_executor(
     language: &str,
     source: &str,
@@ -716,6 +727,7 @@ fn spawn_executor(
             super::exec::Endpoint::Connect {
                 path: std::path::Path::new(source),
                 lease: lease_from_env(),
+                deadline: deadline_from_env(),
             },
             host,
             encoding,

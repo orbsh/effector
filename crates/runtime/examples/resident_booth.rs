@@ -36,6 +36,13 @@ fn guest() -> Guest {
         .on("bump", move |_ctx: &mut Ctx, _args: Value| {
             Ok(json!({ "calls": calls.fetch_add(1, Ordering::SeqCst) + 1 }))
         })
+        // A booth that is slow ON PURPOSE: the carrier's deadline is the caller's patience,
+        // and the only way to see it fire is a peer that would answer — late.
+        .on("slow", |_ctx: &mut Ctx, args: Value| {
+            let ms = args.get("ms").and_then(Value::as_u64).unwrap_or(0);
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+            Ok(json!({ "slept": ms }))
+        })
 }
 
 fn main() -> anyhow::Result<()> {

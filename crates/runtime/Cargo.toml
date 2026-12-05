@@ -12,6 +12,8 @@ name = "effector"
 path = "src/main.rs"
 
 [dependencies]
+# A parked run crosses as bytes (score's journal); the wire is JSON, so base64.
+base64 = "0.22"
 effector-protocol = { path = "../protocol" }
 effector-config = { path = "../config" }
 # The pipe protocol's vocabulary has its own home (Induction): the env name the

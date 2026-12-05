@@ -76,7 +76,7 @@ That is the entire carrier. It does not know which names are "tools", which are 
 
 `HostFn` is synchronous, so a host that answers asynchronously blocks one thread of the carrier's pool. That is correct: it is what `ctx.invoke` already does, and short calls are cheap.
 
-score's suspend point is IN (ADR-0016, 2026-12-04): a table may answer `Answer::Pending`, the run records a `Park` with an engine-minted token, and `Instance::answer(token, value)` continues it. This carrier does not sit in that path, and the reason is a fact about the carrier rather than a policy: it keeps no journal between calls — a run is a value and its journal is gone with the call — so there is nowhere for a later answer to land. `run.suspended` is therefore refused by naming the tokens, not reported as a missing answer: "the graph parked on step(s) waiting for an answer (token N)". A realm that can hold a suspended run turns this into one more arm; the bridge does not change.
+score's suspend point is IN (ADR-0016, 2026-12-04): a table may answer `Answer::Pending`, the run records a `Park` with an engine-minted token, and `Instance::answer(token, value)` continues it. This carrier keeps nothing between calls — a run is a value — so a parked run is not continued in place: it leaves as a journal (`From(snapshot)`) and comes back with the answers (§ A step that waits leaves as a journal). The refusal this used to be is gone: nothing is refused, and nothing is lost.
 
 ## Consequences
 
@@ -96,7 +96,30 @@ score's suspend point is IN (ADR-0016, 2026-12-04): a table may answer `Answer::
 - `crates/runtime/src/carrier/score.rs` — the carrier and the bridge layer.
 - The `"score"` arm in `spawn_executor`, and the `score-core` git dependency.
 - `crates/runtime/tests/score_carrier.rs`, eight cases: a step the language lacks answered from the bridge; the ports crossing as one object (the `ctx.invoke` shape); a name the bridge does not have refused at the firing, naming the node; an answer the run never produced refused by name; a program with no bridge running on `std` alone; a `yield` leaving the run as a stream item and the answer ending it; a graph that yielded nothing answering once in its `Start`; abandoning a live stream succeeding and forgetting it.
-- 2026-12-04: the seam's `MethodTable::invoke` returns `Answer`, so the bridge wraps each host value as `Answer::Value` — one call, one value, and no verb parks.
+- 2026-12-04: the seam's `MethodTable::invoke` returns `Answer`, so the bridge wraps each host value as `Answer::Value` — one call, one value.
+- 2026-12-04: and the one exception is a park. A host function answering `{"$park": …}` makes the carrier hand the whole run out as a journal and take it back with the answers; the parked test drives that round trip.
+
+## A step that waits leaves as a journal
+
+`MethodTable::invoke` can answer `Answer::Pending`, and one bridge shape says so:
+a host function returning `{"$park": {"key": "…"}}` is read as a wait (the key is the
+host's own name for it), never as a value. Everything else stays "one call, one value".
+
+A carrier keeps nothing between calls, so a parked run cannot be answered in place. It
+leaves instead — as a journal, which is score's own portable form for a run that is not
+at its start (`From(snapshot)`, the same record `score compact` writes):
+
+```
+{"parked": {"tokens": [1], "journal": "<base64>"}}
+{"resume": {"journal": "<base64>", "answers": {"1": 42}}}
+```
+
+The second call replays that journal, appends the answers as records (an answer IS the
+firing, score ADR-0016 §2), and drives from there — calling the host again would only
+park it again. The journal's header must name this graph, so a state from another
+program is refused by name. Nothing of the run stays in the process: whoever holds the
+journal may keep it for as long as the person takes, which is what the venue needs
+(aura ADR-0051's temporary realm dies with its job; the journal is what outlives it).
 
 ## Tests
 

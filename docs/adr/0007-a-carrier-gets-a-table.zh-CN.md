@@ -75,7 +75,7 @@ impl score_core::MethodTable for Bridge {
 
 `HostFn` 是同步的，所以异步作答的宿主会占住载体线程池的一根线。今天这是对的：`ctx.invoke` 本来就这么做，短调用很便宜。
 
-score 的挂起点已经落地（ADR-0016，2026-12-04）：表可以答 `Answer::Pending`，run 记下带引擎铸的 token 的 `Park`，`Instance::answer(token, value)` 继续它。这个载体不在那条路上，理由是载体自身的事实而不是政策：它两次调用之间不保留 journal —— run 是一个值，journal 随调用一起消失 —— 所以晚到的答案没有落点。于是 `run.suspended` 按 token 点名拒绝，而不是报成"答案没发火"："the graph parked on step(s) waiting for an answer (token N)"。能持有挂起 run 的 realm 把它变成多一个臂；bridge 不变。
+score 的挂起点已经落地（ADR-0016，2026-12-04）：表可以答 `Answer::Pending`，run 记下带引擎铸的 token 的 `Park`，`Instance::answer(token, value)` 继续它。这个载体不在两次调用之间留任何东西（run 是一个值），所以挂起的 run 不就地续跑：它以日志的形式出门（`From(snapshot)`），带着答案回来（见「会等的步以日志的形式出门」）。原先那种按 token 拒绝的写法已经没有了：不拒绝，也不丢。
 
 ## 后果
 
@@ -95,7 +95,28 @@ score 的挂起点已经落地（ADR-0016，2026-12-04）：表可以答 `Answer
 - `crates/runtime/src/carrier/score.rs` —— 载体与 bridge 层。
 - `spawn_executor` 里的 `"score"` 臂，以及 `score-core` 的 git 依赖。
 - `crates/runtime/tests/score_carrier.rs`，八个用例：语言没有的步骤由 bridge 回答；端口作为一个对象穿过接缝（`ctx.invoke` 的形状）；bridge 没有的名字在发火时被拒并点出节点；run 从未产出的答案按名拒绝；没有 bridge 时程序在 `std` 上照跑；`yield` 以流条目离开 run 而答案结束它；什么都没 yield 的图在 `Start` 里一次作答；放弃一条活着的流成功并把它忘掉。
-- 2026-12-04：接缝的 `MethodTable::invoke` 改返回 `Answer`，所以 bridge 把宿主值包成 `Answer::Value` —— 一次调用一个值，没有任何动词会挂起。
+- 2026-12-04：接缝的 `MethodTable::invoke` 改返回 `Answer`，所以 bridge 把宿主值包成 `Answer::Value` —— 一次调用一个值。
+- 2026-12-04：唯一的例外是挂起。宿主函数答 `{"$park": …}` 时，载体把整次 run 作为日志交出去、带着答案收回来；测试驱动了这一整个来回。
+
+## 会等的步以日志的形式出门
+
+`MethodTable::invoke` 可以答 `Answer::Pending`，bridge 只有一种形状表示它：宿主函数返回
+`{"$park": {"key": "…"}}` 就是一次等待（key 是宿主自己的名字），不是值。其余的一切仍然是
+「一次调用，一个值」。
+
+载体不在两次调用之间留任何东西，所以一个挂起的 run 没法就地作答。它出门——以日志的形式，
+而这正是 score 对「不在起点的 run」的便携形态（`From(snapshot)`，与 `score compact` 写的是
+同一条记录）：
+
+```
+{"parked": {"tokens": [1], "journal": "<base64>"}}
+{"resume": {"journal": "<base64>", "answers": {"1": 42}}}
+```
+
+第二次调用把那份日志重放、把答案作为记录追加（答案就是那次发火，score ADR-0016 §2），再从
+那里往下跑——再叫一次宿主只会再挂一次。日志的头必须指名这张图，所以别的程序的状态被按名拒绝。
+run 的任何东西都不留在进程里：拿着日志的人可以一直留着它，留到那个人答为止——场地要的正是
+这一点（aura ADR-0051 的临时 realm 随 job 生灭，活过它的是这份日志）。
 
 ## 测试
 

@@ -152,6 +152,7 @@ fn a_lease_releases_an_idle_connection_and_the_next_call_dials_again() {
         Endpoint::Connect {
             path: &sock,
             lease: Some(lease),
+            deadline: None,
         },
         Some(&bridge),
         induction_protocol::Encoding::Json,
@@ -223,6 +224,7 @@ fn a_resident_booth_serves_a_second_connection_with_fresh_state() {
         Endpoint::Connect {
             path: &sock,
             lease: Some(lease),
+            deadline: None,
         },
         Some(&bridge),
         induction_protocol::Encoding::Json,
@@ -245,6 +247,63 @@ fn a_resident_booth_serves_a_second_connection_with_fresh_state() {
 
     let echoed = exec.call("echo", &json!({ "say": "still serving" })).unwrap();
     assert_eq!(echoed["echo"]["say"], "still serving");
+
+    drop(exec);
+    let _ = booth.kill();
+    let _ = booth.wait();
+    let _ = std::fs::remove_file(&sock);
+}
+
+/// The lease measures ownership BETWEEN calls. A call that never gets its answer is a different
+/// question, and the answer is the caller's patience: a deadline, set by whoever knows how long
+/// it will wait. Unset is the default and the honest one — a turn can think for minutes, and
+/// silence during a call is not a fault.
+///
+/// What a fired deadline must do is leave the carrier usable. Outstaying it means the answer
+/// will land on a pair that is out of step, so the connection is shut and marked expired: the
+/// next call dials a fresh booth rather than reading someone else's reply.
+#[test]
+fn a_call_that_outstays_its_deadline_is_refused_and_the_next_one_dials_again() {
+    let sock = PathBuf::from(format!("/tmp/eff-deadline-{}.s", std::process::id()));
+    let _ = std::fs::remove_file(&sock);
+    let mut booth = Command::new(bin("resident_booth"))
+        .arg(&sock)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("start the resident booth");
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !sock.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(sock.exists(), "the resident booth bound its socket");
+
+    let bridge = HostBridge::default();
+    let mut exec = InductionExecutor::open(
+        Endpoint::Connect {
+            path: &sock,
+            lease: None,
+            deadline: Some(Duration::from_millis(200)),
+        },
+        Some(&bridge),
+        induction_protocol::Encoding::Json,
+    )
+    .expect("dial the resident booth");
+
+    let late = exec.call("slow", &json!({ "ms": 1500 }));
+    let err = late.expect_err("a call that outstays its deadline is refused");
+    let said = format!("{err:#}");
+    assert!(
+        said.contains("outstayed its deadline"),
+        "the refusal names the deadline: {said}"
+    );
+
+    // The booth was never at fault — it was thinking. The carrier dials again and works.
+    let echoed = exec
+        .call("echo", &json!({ "say": "after the deadline" }))
+        .expect("the next call dials again");
+    assert_eq!(echoed["echo"]["say"], "after the deadline");
 
     drop(exec);
     let _ = booth.kill();

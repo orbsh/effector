@@ -213,3 +213,33 @@ out = id(v: y)
         "{e}"
     );
 }
+
+/// A host step that cannot answer yet is a PARK, and the run leaves as a journal:
+/// this carrier keeps nothing between calls, so the state has to travel. The
+/// second call carries the same journal back with the answer in it, and the step
+/// is not asked again — an answer IS the firing (score ADR-0016 §2).
+#[test]
+fn a_host_that_needs_a_person_parks_and_the_journal_carries_the_run_out() {
+    let host = bridge(vec![(
+        "ask",
+        echo_answer(json!({ "$park": { "key": "who?" } })),
+    )]);
+    let mut exec = ScoreExecutor::new(Some(&host)).expect("carrier");
+    exec.load("a = ask(q: \"who?\")\n").expect("load");
+
+    let parked = exec.call("a", &Value::Null).expect("a park is a value, not an error");
+    let token = parked["parked"]["tokens"][0].as_u64().expect("a token");
+    let journal = parked["parked"]["journal"]
+        .as_str()
+        .expect("the run left as a journal")
+        .to_string();
+    assert!(journal.len() > 20, "a journal, not an empty string: {journal}");
+
+    let out = exec
+        .call(
+            "a",
+            &json!({ "resume": { "journal": journal, "answers": { token.to_string(): 42 } } }),
+        )
+        .expect("resume");
+    assert_eq!(out, json!(42), "the answer landed on the parked step");
+}

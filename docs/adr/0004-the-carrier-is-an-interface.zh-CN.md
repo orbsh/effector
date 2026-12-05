@@ -169,7 +169,7 @@ C2 的后一半落地了，而且没有动协议：租约是本侧给的承诺�
 
 同一机制的摊位那一端也进来了，而且是一个小例子而不是一个服务：`crates/runtime/examples/resident_booth.rs` 在套接字上 accept，并给**每条连接它自己的 guest**（`induction_guest::Guest::serve_stream`）—— 一连接一 guest 正是载体那次释放有意义的原因，因为状态跟着连接走。见证是 `socket_carrier::a_resident_booth_serves_a_second_connection_with_fresh_state`：`bump` 答 1，租约释放空闲连接，新连接上 `bump` 又答 1。进程级的计数器会答 2，看起来很健康，同时把一个客户端的状态漏进下一个。
 
-仍然开着的只有**调用进行中**的对端死亡：在飞的调用持有租约，所以调用中途不再作答的摊位仍由停止路径或写失败发现，而不是由过期发现。
+**调用进行中**对端变哑是调用方的问题，不是租约的问题，答案是一个截止时间：`Endpoint::Connect` 还带 `deadline`（语言键后面是 `EFFECTOR_CALL_DEADLINE_MS`；不设就一直等到调用方不再等）。两者量的是不同的东西，也刻意不是同一个数字 —— 租约是**两次调用之间**的归属，且在飞行中成立，正因为一轮可以思考几分钟、调用中的沉默不是故障；截止时间是某个调用方说过它会等多久。截止时间触发时关掉套接字、把连接标成过期，下一次调用重新拨号，因为一个活得比它的调用方更久的答案会落在已经错位的配对上面（`socket_carrier::a_call_that_outstays_its_deadline_is_refused_and_the_next_one_dials_again`）。
 
 ## 相关记录
 

@@ -12,6 +12,9 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
+
 use super::executor::StreamOp;
 use super::{ExecResult, HostBridge};
 
@@ -57,9 +60,20 @@ impl score_core::MethodTable for Bridge {
             arg.insert((*port).to_string(), json);
         }
         let answer = f(Value::Object(arg)).map_err(|e| format!("`{name}`: {e}"))?;
-        // The host bridge's contract is "one call, one value": a bridge function
-        // that wants to park would have to say so on a `ctx` verb, and none does
-        // (score ADR-0016 §2 puts the token on the engine's side).
+        // A host function that cannot answer yet says so: `{"$park": {"key": …}}` is
+        // the one shape this bridge reads as a wait instead of a value, and the key
+        // is the host's own name for it (score ADR-0016 §2 — the token is the
+        // engine's). Everything else is a value: "one call, one value" is the rest
+        // of the contract, and a host that needs a person is exactly the case where
+        // it cannot hold.
+        if let Some(park) = answer.get("$park") {
+            let key = park
+                .get("key")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            return Ok(score_core::methods::Answer::Pending { key });
+        }
         let value = score_core::value::from_json(&answer.to_string())
             .map_err(|e| format!("`{name}` answered with a value score cannot hold: {e}"))?;
         Ok(score_core::methods::Answer::Value(value))
@@ -119,12 +133,32 @@ impl ScoreExecutor {
     /// missing answer: this carrier keeps no journal between calls, so there is
     /// nowhere to put the answer a parked step is waiting for. Saying "the answer
     /// never fired" would blame the program for the host's shape.
+    /// One call: a fresh run, or the continuation of one this carrier handed out
+    /// parked.
+    ///
+    /// A park cannot be answered here — this executor keeps nothing between calls
+    /// (ADR-0007: a call is a value) — so the run LEAVES as a journal: one
+    /// `From(snapshot)` record, which is score's own portable form for exactly this
+    /// (`score compact` writes the same shape). The value says which tokens are
+    /// waiting, and the caller's next call carries the journal back with the
+    /// answers:
+    ///
+    ///     {"parked": {"tokens": [1], "journal": "<base64>"}}
+    ///     {"resume": {"journal": "<base64>", "answers": {"1": 42}}}
+    ///
+    /// Nothing of the run survives in this process, which is the point: the
+    /// journal can wait in a durable place for as long as the person does.
     fn run(&self, handler: &str, args: &Value) -> anyhow::Result<(Value, Vec<Value>)> {
         let mut given: BTreeMap<String, score_core::Value> = BTreeMap::new();
+        let mut resume: Option<(Vec<u8>, BTreeMap<u64, score_core::Value>)> = None;
         match args {
             Value::Null => {}
             Value::Object(map) => {
                 for (k, v) in map {
+                    if k == "resume" {
+                        resume = Some(read_resume(v)?);
+                        continue;
+                    }
                     let value = score_core::value::from_json(&v.to_string())
                         .map_err(|e| anyhow::anyhow!("score args `{k}`: {e}"))?;
                     given.insert(k.clone(), value);
@@ -132,19 +166,94 @@ impl ScoreExecutor {
             }
             other => anyhow::bail!("score args must be an object, got {other}"),
         }
-        let seed = score_core::exec::input_seed(&self.graph, &given)
-            .map_err(|e| anyhow::anyhow!("score args: {e}"))?;
-        let run = score_core::exec::run_from_methods(&self.graph, false, &seed, 0, &self.methods)
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
-
-        let tokens: Vec<String> = run.suspended.iter().map(|w| w.token.to_string()).collect();
-        if !tokens.is_empty() {
-            anyhow::bail!(
-                "the graph parked on step(s) waiting for an answer (token {}): this carrier keeps no journal, so nothing here can resume it",
-                tokens.join(", ")
-            );
+        let mut inst = match resume {
+            Some((journal, answers)) => self.continued(&journal, &answers, &given)?,
+            None => {
+                let seed = score_core::exec::input_seed(&self.graph, &given)
+                    .map_err(|e| anyhow::anyhow!("score args: {e}"))?;
+                score_core::exec::Instance::new(
+                    std::sync::Arc::new(self.graph.clone()),
+                    &seed,
+                    std::sync::Arc::new(self.methods.clone()),
+                    0,
+                )
+                .map_err(|e| anyhow::anyhow!("{e}"))?
+            }
+        };
+        // Claimed one phase at a time rather than through `Instance::run`: the
+        // difference between a finished run and one whose steps are waiting is
+        // what `claim` answers (score ADR-0016 §5), and it is the difference this
+        // carrier has to make as a value instead of as an error.
+        loop {
+            let Some(phase) = inst
+                .claim(&mut |_| {})
+                .map_err(|e| anyhow::anyhow!("{e}"))?
+            else {
+                break;
+            };
+            inst.submit(phase, false, &mut |_| {})
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
         }
+        let waiting = inst.suspended();
+        if !waiting.is_empty() {
+            let snap = inst.snapshot().map_err(|e| anyhow::anyhow!("{e}"))?;
+            let journal = score_core::journal::write_with(
+                self.graph.fingerprint(),
+                &given,
+                &[score_core::journal::Record::From(snap)],
+            );
+            let tokens: Vec<u64> = waiting.iter().map(|w| w.token).collect();
+            return Ok((
+                serde_json::json!({
+                    "parked": { "tokens": tokens, "journal": STANDARD.encode(&journal) }
+                }),
+                Vec::new(),
+            ));
+        }
+        self.finish(inst, handler)
+    }
 
+    /// A journal this carrier handed out, plus the answers that came back: the
+    /// answers go on as records (an answer IS a firing, score ADR-0016 §2), the
+    /// whole list replays into an instance, and the caller drives it from there.
+    /// The journal's header must name this graph: a state from another program is
+    /// not a state of this one.
+    fn continued(
+        &self,
+        journal: &[u8],
+        answers: &BTreeMap<u64, score_core::Value>,
+        given: &BTreeMap<String, score_core::Value>,
+    ) -> anyhow::Result<score_core::exec::Instance> {
+        let read = score_core::journal::read(journal)
+            .map_err(|e| anyhow::anyhow!("resume: {e}"))?;
+        read.check(self.graph.fingerprint())
+            .map_err(|e| anyhow::anyhow!("resume: {e}"))?;
+        let mut records = read.records.clone();
+        let mut seq = records.iter().map(score_core::journal::Record::seq).max().unwrap_or(0);
+        for (token, value) in answers {
+            seq += 1;
+            records.push(score_core::journal::Record::Answer(
+                score_core::journal::Answer {
+                    seq,
+                    token: *token,
+                    value: value.clone(),
+                },
+            ));
+        }
+        let inputs = score_core::exec::input_seed(&self.graph, given)
+            .map_err(|e| anyhow::anyhow!("score args: {e}"))?;
+        score_core::exec::resume_instance(&self.graph, &records, &inputs, seq, &self.methods)
+            .map_err(|e| anyhow::anyhow!("resume: {e}"))
+    }
+
+    /// A run with nothing left to do: what it answered, and what it handed out on
+    /// the way (`yield` is a tee, score ADR-0012 §1).
+    fn finish(
+        &self,
+        inst: score_core::exec::Instance,
+        handler: &str,
+    ) -> anyhow::Result<(Value, Vec<Value>)> {
+        let run = inst.run(false, None).map_err(|e| anyhow::anyhow!("{e}"))?;
         let answer = if handler.is_empty() { "out" } else { handler };
         let value = run
             .values
@@ -158,7 +267,6 @@ impl ScoreExecutor {
         };
         let answer: Value = serde_json::from_str(&value.to_json())
             .map_err(|e| anyhow::anyhow!("score answer `{answer}` does not cross as JSON: {e}"))?;
-
         let mut yields = Vec::with_capacity(run.yields.len());
         for y in &run.yields {
             yields.push(serde_json::from_str(&y.value.to_json()).map_err(|e| {
@@ -167,6 +275,30 @@ impl ScoreExecutor {
         }
         Ok((answer, yields))
     }
+}
+
+/// The two things a `resume` says: the journal (base64, because it is bytes and
+/// the wire is JSON) and the answers by token.
+fn read_resume(value: &Value) -> anyhow::Result<(Vec<u8>, BTreeMap<u64, score_core::Value>)> {
+    let journal = value
+        .get("journal")
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow::anyhow!("`resume` wants the `journal` the parked value handed out"))?;
+    let bytes = STANDARD
+        .decode(journal.as_bytes())
+        .map_err(|e| anyhow::anyhow!("`resume.journal` is not base64: {e}"))?;
+    let mut answers = BTreeMap::new();
+    if let Some(map) = value.get("answers").and_then(Value::as_object) {
+        for (token, raw) in map {
+            let token: u64 = token
+                .parse()
+                .map_err(|_| anyhow::anyhow!("`answers` is keyed by token, not `{token}`"))?;
+            let value = score_core::value::from_json(&raw.to_string())
+                .map_err(|e| anyhow::anyhow!("answer `{token}`: {e}"))?;
+            answers.insert(token, value);
+        }
+    }
+    Ok((bytes, answers))
 }
 
 /// A graph with nothing in it: `load` replaces it before anything runs, and a

@@ -84,6 +84,7 @@ use std::sync::{mpsc, Arc, Mutex};
 struct Dial {
     path: PathBuf,
     lease: Option<std::time::Duration>,
+    deadline: Option<std::time::Duration>,
 }
 
 pub struct InductionExecutor {
@@ -92,6 +93,10 @@ pub struct InductionExecutor {
     /// Set on `Endpoint::Connect`: how to dial this booth again after a lease
     /// expired. `None` on every carrier that owns its process.
     dial: Option<Dial>,
+    /// How long one call may wait for its answer on a connected booth (see
+    /// `Endpoint::Connect`). `None` on every carrier that owns its process: a
+    /// child this host started is not a peer that can stay silent.
+    deadline: Option<std::time::Duration>,
     /// This call's stop handle (ADR-0047 stage two), armed by the dispatch seam.
     /// Per-call state on a per-SLOT object: the serial path arms and then runs with
     /// nothing in between, so it cannot be another call's handle.
@@ -101,6 +106,19 @@ pub struct InductionExecutor {
     child: Option<Child>,
     dir: Option<PathBuf>,
     reader: Option<std::thread::JoinHandle<()>>,
+}
+
+/// One frame on its way out, with everything the call carries that is not the carrier's own
+/// state: which frame, which stream, whose bridge answers ctx frames, the caller's stop handle,
+/// and how long the caller will wait.
+struct Ask<'a> {
+    kind: FrameKind,
+    event: &'a str,
+    args: Value,
+    stream_id: Option<String>,
+    host: Option<&'a HostBridge>,
+    control: Option<&'a crate::carrier::CallControl>,
+    deadline: Option<std::time::Duration>,
 }
 
 /// What a call shares with the reader thread: the write side of the channel, the
@@ -136,6 +154,10 @@ struct Shared {
     /// Calls (and stream pulls) in flight. A lease does not expire under one:
     /// the peer is working, just not answering yet.
     in_flight: std::sync::atomic::AtomicUsize,
+    /// The socket this channel rides, when it rides one: a connected booth's
+    /// deadline has to be able to shut it (a pipe belongs to a child this host
+    /// can kill, so it never needs this).
+    stream: std::sync::OnceLock<std::os::unix::net::UnixStream>,
     /// The lease ran out and the connection was released. Distinct from `dead`:
     /// a dead channel is a fault, an expired lease is the design — the next call
     /// dials again.
@@ -169,6 +191,12 @@ pub enum Endpoint<'a> {
     Connect {
         path: &'a Path,
         lease: Option<std::time::Duration>,
+        /// How long one call may wait for its answer. `None` waits as long as the caller does:
+        /// a turn can think for minutes, and silence during a call is not a fault. Set, a call
+        /// that outstays it is treated as the peer being gone — the connection is marked
+        /// expired, so the next call dials again instead of writing into a pair that is out of
+        /// step.
+        deadline: Option<std::time::Duration>,
     },
 }
 
@@ -229,6 +257,15 @@ impl Shared {
         ));
     }
 
+    /// Close the transport from another thread. Used when this side has DECIDED the
+    /// conversation is over (a lease expired, a call outstayed its deadline) — not as a
+    /// liveness probe, and never as the way a normal call ends.
+    fn shut(&self) {
+        if let Some(stream) = self.stream.get() {
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        }
+    }
+
     fn lease_expired(&self) -> bool {
         self.expired.load(std::sync::atomic::Ordering::Relaxed)
     }
@@ -283,15 +320,16 @@ impl Shared {
 
     /// One request frame out, one result in — the correlation is the frame's
     /// id, so several of these run at once on one child.
-    fn exchange(
-        &self,
-        kind: FrameKind,
-        event: &str,
-        args: Value,
-        stream_id: Option<String>,
-        host: Option<&HostBridge>,
-        control: Option<&crate::carrier::CallControl>,
-    ) -> Result<Value> {
+    fn exchange(&self, ask: Ask<'_>) -> Result<Value> {
+        let Ask {
+            kind,
+            event,
+            args,
+            stream_id,
+            host,
+            control,
+            deadline,
+        } = ask;
         // The carrier owns the frame's identity (its own counter); the typed
         // SHAPE comes from the protocol crate — including the `op` tag the
         // iterate kinds write beside `kind`, which is that type's business.
@@ -342,7 +380,7 @@ impl Shared {
         }
         let written = self
             .write_frame(&frame.to_value(), false)
-            .map(|()| Self::await_answer(&rx, frame_id, control, self));
+            .map(|()| Self::await_answer(&rx, frame_id, control, self, deadline));
         // The entries leave whether the frame went out, the child answered, or
         // the send failed: nothing accumulates on a channel that is done.
         self.pending
@@ -374,7 +412,9 @@ impl Shared {
         frame_id: u64,
         control: Option<&crate::carrier::CallControl>,
         shared: &Shared,
+        deadline: Option<std::time::Duration>,
     ) -> Result<Value> {
+        let started = std::time::Instant::now();
         loop {
             // A call that is still waiting is a booth still working: the lease measures
             // silence, not duration.
@@ -395,6 +435,28 @@ impl Shared {
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     if control.is_some_and(crate::carrier::CallControl::is_cancelled) {
                         return Err(anyhow!("induction carrier: request {frame_id} was stopped"));
+                    }
+                    // A deadline is the CALLER's patience, not a liveness probe: silence is a
+                    // legitimate state for a turn that is thinking, so this only fires when the
+                    // caller said how long it would wait. Outstaying it means the answer, if it
+                    // ever comes, lands on a pair that is out of step — so the connection is
+                    // marked expired and the next call dials again (a pipe carrier has no dial
+                    // and simply stays dead, which is the truth: the child is ours).
+                    if let Some(deadline) = deadline {
+                        if started.elapsed() >= deadline {
+                            let reason = format!(
+                                "induction carrier: request {frame_id} outstayed its deadline ({}ms) — the peer did not answer",
+                                deadline.as_millis()
+                            );
+                            shared.fail(reason.clone());
+                            shared
+                                .expired
+                                .store(true, std::sync::atomic::Ordering::Relaxed);
+                            // Shut it: the answer this call will never read must not arrive
+                            // on a socket this side intends to abandon.
+                            shared.shut();
+                            return Err(anyhow!(reason));
+                        }
                     }
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
@@ -626,7 +688,11 @@ impl InductionExecutor {
     ) -> Result<Self> {
         match endpoint {
             Endpoint::Spawn(argv) => Self::spawn_encoded(argv, host, encoding),
-            Endpoint::Connect { path, lease } => Self::connect_encoded(path, lease, host, encoding),
+            Endpoint::Connect {
+                path,
+                lease,
+                deadline,
+            } => Self::connect_encoded(path, lease, deadline, host, encoding),
         }
     }
 
@@ -637,13 +703,15 @@ impl InductionExecutor {
     fn connect_encoded(
         path: &Path,
         lease: Option<std::time::Duration>,
+        deadline: Option<std::time::Duration>,
         host: Option<&HostBridge>,
         encoding: Encoding,
     ) -> Result<Self> {
-        let (shared, dial, reader) = Self::connect_parts(path, lease, host, encoding)?;
+        let (shared, dial, reader) = Self::connect_parts(path, lease, deadline, host, encoding)?;
         Ok(Self {
             shared,
             dial: Some(dial),
+            deadline,
             control: None,
             child: None,
             dir: None,
@@ -656,6 +724,7 @@ impl InductionExecutor {
     fn connect_parts(
         path: &Path,
         lease: Option<std::time::Duration>,
+        deadline: Option<std::time::Duration>,
         host: Option<&HostBridge>,
         encoding: Encoding,
     ) -> Result<(Arc<Shared>, Dial, Option<std::thread::JoinHandle<()>>)> {
@@ -675,12 +744,20 @@ impl InductionExecutor {
             host,
             encoding,
         );
+        let _ = shared.stream.set(guard);
         if let Some(lease) = lease {
-            Self::arm_lease(&shared, lease, guard);
+            let Some(handle) = shared.stream.get() else {
+                anyhow::bail!("induction carrier: the socket handle was not stored");
+            };
+            let handle = handle
+                .try_clone()
+                .map_err(|e| anyhow!("induction carrier: clone the socket for the lease: {e}"))?;
+            Self::arm_lease(&shared, lease, handle);
         }
         let dial = Dial {
             path: path.to_path_buf(),
             lease,
+            deadline,
         };
         Ok((shared, dial, reader))
     }
@@ -767,6 +844,7 @@ impl InductionExecutor {
         Self {
             shared,
             dial: None,
+            deadline: None,
             control: None,
             child,
             dir,
@@ -790,6 +868,7 @@ impl InductionExecutor {
             bridges: Mutex::new(HashMap::new()),
             armed: Mutex::new(host.cloned().unwrap_or_default()),
             dead: Mutex::new(None),
+            stream: std::sync::OnceLock::new(),
             last_use: Mutex::new(std::time::Instant::now()),
             in_flight: std::sync::atomic::AtomicUsize::new(0),
             expired: std::sync::atomic::AtomicBool::new(false),
@@ -820,7 +899,7 @@ impl InductionExecutor {
         let Some(dial) = &self.dial else {
             return Ok(());
         };
-        let (path, lease) = (dial.path.clone(), dial.lease);
+        let (path, lease, deadline) = (dial.path.clone(), dial.lease, dial.deadline);
         let host = self
             .shared
             .armed
@@ -828,7 +907,8 @@ impl InductionExecutor {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
         let encoding = self.shared.encoding;
-        let (shared, dial, reader) = Self::connect_parts(&path, lease, Some(&host), encoding)?;
+        let (shared, dial, reader) =
+            Self::connect_parts(&path, lease, deadline, Some(&host), encoding)?;
         // The old reader is already unblocked (the lease shut the socket); its handle is
         // dropped rather than joined — a teardown that waits on a thread is a teardown that
         // can hang, and nothing here needs its return value.
@@ -1005,14 +1085,15 @@ impl Executor for InductionExecutor {
     fn call(&mut self, handler: &str, args: &Value) -> Result<Value> {
         self.redial_if_expired()?;
         let control = self.control.clone();
-        self.shared.exchange(
-            FrameKind::Call,
-            handler,
-            args.clone(),
-            None,
-            None,
-            control.as_ref(),
-        )
+        self.shared.exchange(Ask {
+            kind: FrameKind::Call,
+            event: handler,
+            args: args.clone(),
+            stream_id: None,
+            host: None,
+            control: control.as_ref(),
+            deadline: self.deadline,
+        })
     }
 
     /// The one carrier that can be told: a resident induction guest reads its own
@@ -1032,9 +1113,15 @@ impl Executor for InductionExecutor {
         self.redial_if_expired()?;
         let (kind, event, args, stream_id, fresh) = decompose(&op);
         let control = self.control.clone();
-        let reply = self
-            .shared
-            .exchange(kind, &event, args, stream_id, None, control.as_ref())?;
+        let reply = self.shared.exchange(Ask {
+            kind,
+            event: &event,
+            args,
+            stream_id,
+            host: None,
+            control: control.as_ref(),
+            deadline: self.deadline,
+        })?;
         finish(reply, fresh, &event)
     }
 
@@ -1123,7 +1210,15 @@ impl super::executor::SharedExecutor for Shared {
         // The stop handle rides the CALL here, never the carrier: one unbounded
         // executor serves every call on this booth at once, so a handle kept beside
         // it would stop whichever call armed last.
-        let reply = self.exchange(kind, &event, args, stream_id, host, control)?;
+        let reply = self.exchange(Ask {
+            kind,
+            event: &event,
+            args,
+            stream_id,
+            host,
+            control,
+            deadline: None,
+        })?;
         finish(reply, fresh, &event)
     }
 
@@ -1134,7 +1229,15 @@ impl super::executor::SharedExecutor for Shared {
         host: Option<&HostBridge>,
         control: Option<&crate::carrier::CallControl>,
     ) -> Result<Value> {
-        self.exchange(FrameKind::Call, handler, args.clone(), None, host, control)
+        self.exchange(Ask {
+            kind: FrameKind::Call,
+            event: handler,
+            args: args.clone(),
+            stream_id: None,
+            host,
+            control,
+            deadline: None,
+        })
     }
 }
 
