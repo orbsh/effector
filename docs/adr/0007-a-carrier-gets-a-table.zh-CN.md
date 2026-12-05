@@ -2,7 +2,7 @@
 
 > **语言：** [English](0007-a-carrier-gets-a-table.md)（主） · [中文](0007-a-carrier-gets-a-table.zh-CN.md)
 
-**状态：** 已采纳（2026-12-02）。依赖 score 的 `docs/adr/0001-a-name-is-a-method.md`（已落地，挂起点除外）。为 aura ADR-0055、gravity ADR-0019 所消费。
+**状态：** 已采纳（2026-12-02）。依赖 score 的 `docs/adr/0001-a-name-is-a-method.md` 与 `docs/adr/0016-*.md`（两者都已落地）。为 aura ADR-0055、gravity ADR-0019 所消费。
 **日期：** 2026-12-02
 
 ## 背景
@@ -38,7 +38,7 @@ bridge 是 `std` 之上的一层。这个顺序就是全部的组装规则：程
 
 ### 3. `load` 与 `call`
 
-`Executor::load(source)` 只解析与校验**一次**：`score_core::parse(source)`，然后 `validate_with(&graph, &self.methods)`。校验按"将要回答它的那一层"声明的接口给每个节点定形状 —— 声明的会被检查，没声明的什么都不声称。存在性任何地方都不问：程序是部署产物，表属于 realm，所以发火才是检验。score 的 `needs(g)` 在这里**不**被消费：程序要什么是部署方的事（aura ADR-0055）。
+`Executor::load(source)` 只解析与校验**一次**：`score_lang::parse(source)`（自 2026-12-04 前端是独立 crate），然后 `validate_with(&mut graph, &self.methods)`。校验按"将要回答它的那一层"声明的接口给每个节点定形状 —— 声明的会被检查，没声明的什么都不声称。存在性任何地方都不问：程序是部署产物，表属于 realm，所以发火才是检验。score 的 `needs(g)` 在这里**不**被消费：程序要什么是部署方的事（aura ADR-0055）。
 
 `Executor::call(handler, args)` 跑图：
 
@@ -75,14 +75,14 @@ impl score_core::MethodTable for Bridge {
 
 `HostFn` 是同步的，所以异步作答的宿主会占住载体线程池的一根线。今天这是对的：`ctx.invoke` 本来就这么做，短调用很便宜。
 
-score 的下一步是 `Answer::{Value, Pending}` —— run 带 token 停下，`resume_value(run, token, value)` 继续。落地时这个载体把 `Pending` 映射到执行器接缝既有的信封模式（"还未"的应答），由 realm 稍后作答。载体只多一个 match 臂，bridge 什么都不变。
+score 的挂起点已经落地（ADR-0016，2026-12-04）：表可以答 `Answer::Pending`，run 记下带引擎铸的 token 的 `Park`，`Instance::answer(token, value)` 继续它。这个载体不在那条路上，理由是载体自身的事实而不是政策：它两次调用之间不保留 journal —— run 是一个值，journal 随调用一起消失 —— 所以晚到的答案没有落点。于是 `run.suspended` 按 token 点名拒绝，而不是报成"答案没发火"："the graph parked on step(s) waiting for an answer (token N)"。能持有挂起 run 的 realm 把它变成多一个臂；bridge 不变。
 
 ## 后果
 
 - **多一个内嵌载体，没有新协议。** 不走任何帧或线路改动：score 程序和别的语言一样以代码行传过来。
 - **节点对含义保持无知。** effector 的工作是 `(language, source, bridge)`。`recall` 是记忆读取、是工具、还是 booth 调用，由 bridge 被造出来的地方决定，也就是 aura。
 - **缺名字在发火时发现，不在装载时。** 这是有意的取舍：程序只装载一次，可能永远不走带着那个名字的那条路；想早发现的部署方手里有程序的 `needs` 清单和 realm 的地址，而节点没有。
-- **没有流。** `call` 返回一个值；score 程序没有生成器，所以 `iterate` 直接拒绝，而不是假装。
+- **流就是 run 交出去的值，没有别的。** 图在一次发火过程里跑完，所以 `iterate` 在 `Start` 时手上已有全部条目：每个 `yield` 一条（score ADR-0016 的三通），按离开的顺序，最后以答案作终值。一个什么都没 yield 的图在 `Start` 里一次作答，`Next` 拒绝 —— 与所有非生成器载体同一个形状（ADR-0036 §2）。没有任何东西被挂起，所以 `Dispose` 只是把它忘掉。
 
 ## 被否的替代
 
@@ -94,7 +94,8 @@ score 的下一步是 `Answer::{Value, Pending}` —— run 带 token 停下，`
 
 - `crates/runtime/src/carrier/score.rs` —— 载体与 bridge 层。
 - `spawn_executor` 里的 `"score"` 臂，以及 `score-core` 的 git 依赖。
-- `crates/runtime/tests/score_carrier.rs`，五个用例：语言没有的步骤由 bridge 回答；端口作为一个对象穿过接缝（`ctx.invoke` 的形状）；bridge 没有的名字在发火时被拒并点出节点；run 从未产出的答案按名拒绝；没有 bridge 时程序在 `std` 上照跑。
+- `crates/runtime/tests/score_carrier.rs`，八个用例：语言没有的步骤由 bridge 回答；端口作为一个对象穿过接缝（`ctx.invoke` 的形状）；bridge 没有的名字在发火时被拒并点出节点；run 从未产出的答案按名拒绝；没有 bridge 时程序在 `std` 上照跑；`yield` 以流条目离开 run 而答案结束它；什么都没 yield 的图在 `Start` 里一次作答；放弃一条活着的流成功并把它忘掉。
+- 2026-12-04：接缝的 `MethodTable::invoke` 改返回 `Answer`，所以 bridge 把宿主值包成 `Answer::Value` —— 一次调用一个值，没有任何动词会挂起。
 
 ## 测试
 

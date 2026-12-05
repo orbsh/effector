@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use effector_runtime::carrier::executor::Executor;
+use effector_runtime::carrier::executor::{Executor, StreamOp};
 use effector_runtime::carrier::{HostBridge, HostFn};
 use effector_runtime::carrier::score::ScoreExecutor;
 use serde_json::{Value, json};
@@ -122,4 +122,94 @@ fn the_language_alone_runs_a_program_with_no_bridge() {
     let mut exec = ScoreExecutor::new(None).expect("carrier");
     exec.load("xs = range(n: 4)\nout = sum(xs: xs)\n").expect("load");
     assert_eq!(exec.call("", &Value::Null).expect("run"), json!(6));
+}
+fn start(stream_id: &str, handler: &str) -> StreamOp {
+    StreamOp::Start {
+        stream_id: stream_id.to_string(),
+        handler: handler.to_string(),
+        args: Value::Null,
+    }
+}
+
+fn next(stream_id: &str, handler: &str) -> StreamOp {
+    StreamOp::Next {
+        stream_id: stream_id.to_string(),
+        handler: handler.to_string(),
+        args: Value::Null,
+    }
+}
+
+fn dispose(stream_id: &str, handler: &str) -> StreamOp {
+    StreamOp::Dispose {
+        stream_id: stream_id.to_string(),
+        handler: handler.to_string(),
+        args: Value::Null,
+    }
+}
+
+#[test]
+fn a_yield_leaves_the_run_as_an_item_and_the_answer_ends_the_stream() {
+    // `yield` is a tee: the value goes on down the graph AND leaves the run (score
+    // ADR-0016). On the unified seam (ADR-0036) a value that left is an item, and
+    // the run's own answer is the terminal value.
+    let mut exec = ScoreExecutor::new(None).expect("carrier");
+    exec.load(
+        r#"x = lit(value: 7)
+y = yield(v: x)
+out = id(v: y)
+"#,
+    )
+    .expect("load");
+
+    let first = exec.iterate(start("s1", "")).expect("start hands out the yield");
+    assert_eq!(
+        first,
+        json!({"done": false, "item": 7}),
+        "the yield is an item, not the answer"
+    );
+
+    let last = exec.iterate(next("s1", "")).expect("next closes the stream");
+    assert_eq!(last, json!({"done": true, "value": 7}), "the answer ends it");
+}
+
+#[test]
+fn a_graph_that_yields_nothing_answers_once_in_its_start() {
+    // The shape every non-generator carrier has (ADR-0036 §2): one value, in the
+    // Start. `Next` refuses rather than inventing a second pull.
+    let mut exec = ScoreExecutor::new(None).expect("carrier");
+    exec.load("xs = range(n: 4)\nout = sum(xs: xs)\n")
+        .expect("load");
+
+    let only = exec.iterate(start("s2", "")).expect("start");
+    assert_eq!(only, json!({"done": true, "value": 6}));
+
+    let e = exec.iterate(next("s2", "")).expect_err("there is nothing to pull");
+    assert!(
+        format!("{e}").contains("answered once, in its Start"),
+        "{e}"
+    );
+}
+
+#[test]
+fn abandoning_a_stream_is_not_a_failure() {
+    // Disposing a stream that still owes items succeeds and forgets it: tearing
+    // down reports what happened, and nothing was lost outside this carrier.
+    let mut exec = ScoreExecutor::new(None).expect("carrier");
+    exec.load(
+        r#"x = lit(value: 1)
+y = yield(v: x)
+out = id(v: y)
+"#,
+    )
+    .expect("load");
+
+    exec.iterate(start("s3", "")).expect("start");
+    let gone = exec.iterate(dispose("s3", "")).expect("dispose");
+    assert_eq!(gone, json!({"done": true}));
+
+    let e = exec.iterate(next("s3", "")).expect_err("the stream is gone");
+    assert!(
+        format!("{e}").contains("answered once, in its Start"),
+        "{e}"
+    );
 }

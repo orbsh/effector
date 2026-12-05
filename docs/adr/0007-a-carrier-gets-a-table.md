@@ -2,7 +2,7 @@
 
 > **Languages:** [English](0007-a-carrier-gets-a-table.md) (primary) · [中文](0007-a-carrier-gets-a-table.zh-CN.md)
 
-**Status:** Accepted (2026-12-02). Depends on score's `docs/adr/0001-a-name-is-a-method.md` (landed, except the suspend point). Consumed by aura ADR-0055 and gravity ADR-0019.
+**Status:** Accepted (2026-12-02). Depends on score's `docs/adr/0001-a-name-is-a-method.md` and `docs/adr/0016-*.md` (both landed). Consumed by aura ADR-0055 and gravity ADR-0019.
 **Date:** 2026-12-02
 
 ## Context
@@ -38,7 +38,7 @@ The bridge is the top layer, over `std`. That order is the whole composition rul
 
 ### 3. `load` and `call`
 
-`Executor::load(source)` parses and validates **once**: `score_core::parse(source)`, then `validate_with(&graph, &self.methods)`. The validator types each node by the interface of the layer that will answer it — so a declared shape is checked and an undeclared one claims nothing. Existence is not asked, at load or anywhere else: the program is a deployed artifact and the table belongs to the realm, so the firing is the test. score's `needs(g)` is available here and is *not* consulted: what a program asks for is the deployer's business (aura ADR-0055).
+`Executor::load(source)` parses and validates **once**: `score_lang::parse(source)` (the front end is its own crate since 2026-12-04), then `validate_with(&mut graph, &self.methods)`. The validator types each node by the interface of the layer that will answer it — so a declared shape is checked and an undeclared one claims nothing. Existence is not asked, at load or anywhere else: the program is a deployed artifact and the table belongs to the realm, so the firing is the test. score's `needs(g)` is available here and is *not* consulted: what a program asks for is the deployer's business (aura ADR-0055).
 
 `Executor::call(handler, args)` runs the graph:
 
@@ -72,18 +72,18 @@ That is the entire carrier. It does not know which names are "tools", which are 
 
 `Send` is asserted once, the way the steel carrier does it: score's table is a stack of `dyn MethodTable`, so the type is Send-free at the type level even though every layer this carrier registers is `Send` (the bridge over `Arc` host functions, and `std`). That is the carrier's contract, not a runtime risk.
 
-### 5. Async: the carrier blocks today, suspends later
+### 5. Async: the bridge blocks, and a parked run is refused by its token
 
-`HostFn` is synchronous, so a host that answers asynchronously blocks one thread of the carrier's pool. That is correct today: it is what `ctx.invoke` already does, and short calls are cheap.
+`HostFn` is synchronous, so a host that answers asynchronously blocks one thread of the carrier's pool. That is correct: it is what `ctx.invoke` already does, and short calls are cheap.
 
-score's next step is `Answer::{Value, Pending}` — the run stops with a token, and `resume_value(run, token, value)` continues it. When that lands, this carrier maps `Pending` onto the executor seam's existing envelope mode (a response that says "not yet"), and the realm answers later. The carrier's code changes by one match arm; nothing about the bridge does.
+score's suspend point is IN (ADR-0016, 2026-12-04): a table may answer `Answer::Pending`, the run records a `Park` with an engine-minted token, and `Instance::answer(token, value)` continues it. This carrier does not sit in that path, and the reason is a fact about the carrier rather than a policy: it keeps no journal between calls — a run is a value and its journal is gone with the call — so there is nowhere for a later answer to land. `run.suspended` is therefore refused by naming the tokens, not reported as a missing answer: "the graph parked on step(s) waiting for an answer (token N)". A realm that can hold a suspended run turns this into one more arm; the bridge does not change.
 
 ## Consequences
 
 - **One more embedded carrier, no new protocol.** No frame or wire changes: a score program travels as a code row like any other language.
 - **The node stays dumb about meaning.** effector's job is `(language, source, bridge)`. Whether `recall` is a memory read, a tool, or a booth call is decided where the bridge was built, i.e. in aura.
 - **A missing name is discovered at the firing, not at load.** That is the intended trade: the program is loaded once and may never walk the path that carries the name; the deployer who wants it caught early has the program's `needs` list and the realm's addresses, which the node does not have.
-- **No streaming.** `call` returns one value; a score program has no generator, so `iterate` refuses instead of pretending.
+- **The stream is the run's yields, and nothing else.** A graph finishes in one firing pass, so `iterate` has every item in hand at `Start`: one item per `yield` (score ADR-0016's tee), in the order they left, then the answer as the terminal value. A graph that yielded nothing answers once, in its `Start`, and `Next` refuses — the same shape every non-generator carrier has (ADR-0036 §2). Nothing is suspended, so `Dispose` only forgets.
 
 ## Alternatives considered
 
@@ -95,7 +95,8 @@ score's next step is `Answer::{Value, Pending}` — the run stops with a token, 
 
 - `crates/runtime/src/carrier/score.rs` — the carrier and the bridge layer.
 - The `"score"` arm in `spawn_executor`, and the `score-core` git dependency.
-- `crates/runtime/tests/score_carrier.rs`, five cases: a step the language lacks answered from the bridge; the ports crossing as one object (the `ctx.invoke` shape); a name the bridge does not have refused at the firing, naming the node; an answer the run never produced refused by name; a program with no bridge running on `std` alone.
+- `crates/runtime/tests/score_carrier.rs`, eight cases: a step the language lacks answered from the bridge; the ports crossing as one object (the `ctx.invoke` shape); a name the bridge does not have refused at the firing, naming the node; an answer the run never produced refused by name; a program with no bridge running on `std` alone; a `yield` leaving the run as a stream item and the answer ending it; a graph that yielded nothing answering once in its `Start`; abandoning a live stream succeeding and forgetting it.
+- 2026-12-04: the seam's `MethodTable::invoke` returns `Answer`, so the bridge wraps each host value as `Answer::Value` — one call, one value, and no verb parks.
 
 ## Tests
 

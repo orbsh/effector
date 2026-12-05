@@ -2695,12 +2695,12 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 [[package]]
 name = "score-core"
 version = "0.0.0"
-source = "git+https://github.com/orbsh/score?branch=main#8df405a34087856e828d8a6f4180e67a92b68cd4"
+source = "git+https://github.com/orbsh/score?branch=main#597c27a6391c2a070265d69ae8a65286037fa5cb"
 
 [[package]]
 name = "score-lang"
 version = "0.0.0"
-source = "git+https://github.com/orbsh/score?branch=main#8df405a34087856e828d8a6f4180e67a92b68cd4"
+source = "git+https://github.com/orbsh/score?branch=main#597c27a6391c2a070265d69ae8a65286037fa5cb"
 dependencies = [
  "score-core",
 ]

@@ -42,7 +42,7 @@ impl score_core::MethodTable for Bridge {
         &self,
         name: &str,
         ports: &BTreeMap<&str, score_core::Value>,
-    ) -> Result<score_core::Value, String> {
+    ) -> Result<score_core::methods::Answer, String> {
         let f = self
             .functions
             .get(name)
@@ -57,8 +57,12 @@ impl score_core::MethodTable for Bridge {
             arg.insert((*port).to_string(), json);
         }
         let answer = f(Value::Object(arg)).map_err(|e| format!("`{name}`: {e}"))?;
-        score_core::value::from_json(&answer.to_string())
-            .map_err(|e| format!("`{name}` answered with a value score cannot hold: {e}"))
+        // The host bridge's contract is "one call, one value": a bridge function
+        // that wants to park would have to say so on a `ctx` verb, and none does
+        // (score ADR-0016 §2 puts the token on the engine's side).
+        let value = score_core::value::from_json(&answer.to_string())
+            .map_err(|e| format!("`{name}` answered with a value score cannot hold: {e}"))?;
+        Ok(score_core::methods::Answer::Value(value))
     }
 }
 
@@ -71,6 +75,17 @@ impl score_core::MethodTable for Bridge {
 pub struct ScoreExecutor {
     graph: score_core::Graph,
     methods: score_core::Methods,
+    /// Runs that handed values out mid-flight, waiting to be pulled. A graph
+    /// finishes in one firing pass, so the items are already in hand: the map
+    /// holds what is left of them, not a suspended computation.
+    streams: BTreeMap<String, Stream>,
+}
+
+/// What a started stream still owes: the yields it has not handed over, and the
+/// answer that ends it.
+struct Stream {
+    items: std::vec::IntoIter<Value>,
+    answer: Value,
 }
 
 // The same assertion the steel carrier makes, and for the same reason: score's
@@ -92,7 +107,65 @@ impl ScoreExecutor {
         Ok(Self {
             graph: empty_graph(),
             methods,
+            streams: BTreeMap::new(),
         })
+    }
+
+    /// A graph has one answer and may hand out values on the way to it: `yield`
+    /// is a tee (score ADR-0012 §1 / 0016), so a run that used it leaves both an
+    /// answer and the values it let out, in the order they left.
+    ///
+    /// A run that PARKED is refused by its tokens rather than reported as a
+    /// missing answer: this carrier keeps no journal between calls, so there is
+    /// nowhere to put the answer a parked step is waiting for. Saying "the answer
+    /// never fired" would blame the program for the host's shape.
+    fn run(&self, handler: &str, args: &Value) -> anyhow::Result<(Value, Vec<Value>)> {
+        let mut given: BTreeMap<String, score_core::Value> = BTreeMap::new();
+        match args {
+            Value::Null => {}
+            Value::Object(map) => {
+                for (k, v) in map {
+                    let value = score_core::value::from_json(&v.to_string())
+                        .map_err(|e| anyhow::anyhow!("score args `{k}`: {e}"))?;
+                    given.insert(k.clone(), value);
+                }
+            }
+            other => anyhow::bail!("score args must be an object, got {other}"),
+        }
+        let seed = score_core::exec::input_seed(&self.graph, &given)
+            .map_err(|e| anyhow::anyhow!("score args: {e}"))?;
+        let run = score_core::exec::run_from_methods(&self.graph, false, &seed, 0, &self.methods)
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+
+        let tokens: Vec<String> = run.suspended.iter().map(|w| w.token.to_string()).collect();
+        if !tokens.is_empty() {
+            anyhow::bail!(
+                "the graph parked on step(s) waiting for an answer (token {}): this carrier keeps no journal, so nothing here can resume it",
+                tokens.join(", ")
+            );
+        }
+
+        let answer = if handler.is_empty() { "out" } else { handler };
+        let value = run
+            .values
+            .iter()
+            .find(|((node, _), _)| node == answer)
+            .map(|(_, value)| value);
+        // A node that never fired is not `null`: it means the program took a path
+        // that does not produce the answer, and the caller needs to hear that.
+        let Some(value) = value else {
+            anyhow::bail!("the graph's answer `{answer}` never fired");
+        };
+        let answer: Value = serde_json::from_str(&value.to_json())
+            .map_err(|e| anyhow::anyhow!("score answer `{answer}` does not cross as JSON: {e}"))?;
+
+        let mut yields = Vec::with_capacity(run.yields.len());
+        for y in &run.yields {
+            yields.push(serde_json::from_str(&y.value.to_json()).map_err(|e| {
+                anyhow::anyhow!("score yield does not cross as JSON: {e}")
+            })?);
+        }
+        Ok((answer, yields))
     }
 }
 
@@ -121,60 +194,56 @@ impl super::executor::Executor for ScoreExecutor {
     }
 
     fn call(&mut self, handler: &str, args: &Value) -> ExecResult {
-        // Missing input is a refusal in score itself (`input_seed` names the
-        // declared entries), so the carrier does not invent defaults.
-        let mut given: BTreeMap<String, score_core::Value> = BTreeMap::new();
-        match args {
-            Value::Null => {}
-            Value::Object(map) => {
-                for (k, v) in map {
-                    let value = score_core::value::from_json(&v.to_string())
-                        .map_err(|e| anyhow::anyhow!("score args `{k}`: {e}"))?;
-                    given.insert(k.clone(), value);
-                }
-            }
-            other => anyhow::bail!("score args must be an object, got {other}"),
-        }
-        let seed = score_core::exec::input_seed(&self.graph, &given)
-            .map_err(|e| anyhow::anyhow!("score args: {e}"))?;
-        let run = score_core::exec::run_from_methods(&self.graph, false, &seed, 0, &self.methods)
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
-
-        let answer = if handler.is_empty() { "out" } else { handler };
-        let value = run
-            .values
-            .iter()
-            .find(|((node, _), _)| node == answer)
-            .map(|(_, value)| value);
-        // A node that never fired is not `null`: it means the program took a path
-        // that does not produce the answer, and the caller needs to hear that.
-        let Some(value) = value else {
-            anyhow::bail!("the graph's answer `{answer}` never fired");
-        };
-        serde_json::from_str(&value.to_json())
-            .map_err(|e| anyhow::anyhow!("score answer `{answer}` does not cross as JSON: {e}"))
+        let (answer, _) = self.run(handler, args)?;
+        Ok(answer)
     }
 
-    /// A graph has one value, and the unified seam still has to be answered
-    /// (ADR-0036): a plain Start crosses as a stream of length one —
-    /// `{done: true, value}` — which is what every non-generator carrier
-    /// answers. Refusing the verb instead would make a score booth unreachable
-    /// from the host that only speaks it.
+    /// The unified seam (ADR-0036): a graph that yielded answers as a stream —
+    /// one item per `yield`, in the order they left — and ends with the answer
+    /// the run settled on. A graph that yielded nothing answers once, in its
+    /// Start, as `{done: true, value}`: that is what every non-generator carrier
+    /// answers, and refusing the verb would make a score booth unreachable.
     ///
-    /// `Next` refuses because there is nothing to pull: one value, delivered
-    /// once. `Dispose` succeeds because there is nothing to abandon — and a
-    /// teardown that returned an error would report a failure that did not
-    /// happen.
+    /// `Dispose` succeeds whether or not the stream was drained: abandoning a
+    /// stream is not a failure, and this one holds nothing outside itself.
     fn iterate(&mut self, op: StreamOp) -> ExecResult {
         match op {
-            StreamOp::Start { handler, args, .. } => {
-                let value = self.call(&handler, &args)?;
-                Ok(serde_json::json!({ "done": true, "value": value }))
+            StreamOp::Start {
+                stream_id,
+                handler,
+                args,
+            } => {
+                if self.streams.contains_key(&stream_id) {
+                    anyhow::bail!("score iterate: stream id '{stream_id}' already live");
+                }
+                let (answer, yields) = self.run(&handler, &args)?;
+                let mut items = yields.into_iter();
+                match items.next() {
+                    None => Ok(serde_json::json!({ "done": true, "value": answer })),
+                    Some(first) => {
+                        self.streams.insert(stream_id, Stream { items, answer });
+                        Ok(serde_json::json!({ "done": false, "item": first }))
+                    }
+                }
             }
-            StreamOp::Next { .. } => anyhow::bail!(
-                "score has no stream to pull: the graph answered once, in its Start"
-            ),
-            StreamOp::Dispose { .. } => Ok(serde_json::json!({ "done": true })),
+            StreamOp::Next { stream_id, .. } => {
+                let Some(mut stream) = self.streams.remove(&stream_id) else {
+                    anyhow::bail!(
+                        "score has no stream to pull: the graph answered once, in its Start"
+                    );
+                };
+                match stream.items.next() {
+                    None => Ok(serde_json::json!({ "done": true, "value": stream.answer })),
+                    Some(item) => {
+                        self.streams.insert(stream_id, stream);
+                        Ok(serde_json::json!({ "done": false, "item": item }))
+                    }
+                }
+            }
+            StreamOp::Dispose { stream_id, .. } => {
+                self.streams.remove(&stream_id);
+                Ok(serde_json::json!({ "done": true }))
+            }
         }
     }
 

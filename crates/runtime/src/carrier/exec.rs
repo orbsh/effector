@@ -401,7 +401,7 @@ fn read_loop<R: std::io::BufRead>(shared: Arc<Shared>, mut reader: R) {
                 // form becomes the frame, the byte payload is lifted beside it.
                 match ciborium::de::from_reader::<ciborium::Value, _>(&mut reader)
                     .map_err(|e| format!("malformed cbor frame: {e}"))
-                    .and_then(|doc| induction_protocol::split_bytes(doc))
+                    .and_then(induction_protocol::split_bytes)
                 {
                     Ok(split) => split,
                     Err(e) => {
