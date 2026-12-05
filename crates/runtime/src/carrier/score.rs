@@ -143,8 +143,10 @@ impl ScoreExecutor {
     /// waiting, and the caller's next call carries the journal back with the
     /// answers:
     ///
-    ///     {"parked": {"tokens": [1], "journal": "<base64>"}}
-    ///     {"resume": {"journal": "<base64>", "answers": {"1": 42}}}
+    /// ```text
+    /// {"parked": {"tokens": [1], "journal": "<base64>"}}
+    /// {"resume": {"journal": "<base64>", "answers": {"1": 42}}}
+    /// ```
     ///
     /// Nothing of the run survives in this process, which is the point: the
     /// journal can wait in a durable place for as long as the person does.

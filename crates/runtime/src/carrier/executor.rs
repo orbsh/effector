@@ -669,42 +669,107 @@ fn deadline_from_env() -> Option<std::time::Duration> {
         .map(std::time::Duration::from_millis)
 }
 
+/// The carrier table's two axes (ADR-0004 C1).
+///
+/// The CARRIER is which framing a booth speaks — induction's frames, the one-shot cgi shape, an
+/// embedded graph. The TRANSPORT is where those frames travel: a child this host starts, or a
+/// socket somebody else accepts on. Before this split the second transport was its own key in the
+/// language match (`induction-socket`), which is a transport wearing a language's name: two
+/// dispatch paths for one carrier, kept in step by hand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Carrier {
+    Induction,
+    OneShot,
+    Score,
+    // Both are named by `resolve` only when their feature is on, so a build without it would
+    // otherwise report the variant as never constructed.
+    #[cfg_attr(not(feature = "python"), allow(dead_code))]
+    Python,
+    #[cfg_attr(not(feature = "steel"), allow(dead_code))]
+    Steel,
+}
+
+impl std::fmt::Display for Carrier {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Carrier::Induction => "induction",
+            Carrier::OneShot => "exec",
+            Carrier::Score => "score",
+            Carrier::Python => "python",
+            Carrier::Steel => "steel",
+        })
+    }
+}
+
+/// Where a carrier's frames travel. `Spawn` is the only one this host starts; `Socket` is a booth
+/// somebody else started and this host joined (ADR-0004 C2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Transport {
+    /// This host starts the booth and owns its descriptors; `source` is the spawn spec.
+    Spawn,
+    /// Someone else started the booth; `source` is the unix socket it accepts on.
+    Socket,
+}
+
+/// What a language key names: one carrier and one transport. `None` for a key this build does not
+/// carry.
+///
+/// The key carries the transport (`induction-socket`) because a deployment names its mounts in a
+/// single string, and that vocabulary belongs to the mount's declaration (prism, aura) — this
+/// crate only stops a second transport from being a second DISPATCH path, which is what C1 asked
+/// for.
+fn resolve(language: &str) -> Option<(Carrier, Transport)> {
+    Some(match language {
+        "induction" => (Carrier::Induction, Transport::Spawn),
+        "induction-socket" => (Carrier::Induction, Transport::Socket),
+        "exec" => (Carrier::OneShot, Transport::Spawn),
+        "score" => (Carrier::Score, Transport::Spawn),
+        #[cfg(feature = "python")]
+        "python" => (Carrier::Python, Transport::Spawn),
+        #[cfg(feature = "steel")]
+        "steel" => (Carrier::Steel, Transport::Spawn),
+        _ => return None,
+    })
+}
+
 fn spawn_executor(
     language: &str,
     source: &str,
     host: Option<&HostBridge>,
     encoding: induction_protocol::Encoding,
 ) -> Result<Box<dyn Executor>> {
-    // `source` is consumed by the wasmtime arm (compile at spawn); the
-    // other arms ignore it (the spawn spec is argv) or one or both.
-    // `encoding` is consumed by the process carriers only (induction/exec —
-    // ADR-0037 §2); the embedded carriers have no channel.
-    let _ = (language, source, host, encoding);
-    Ok(match language {
-        #[cfg(feature = "steel")]
-        "steel" => Box::new(super::steel::SteelExecutor::new(host)?),
-        #[cfg(feature = "python")]
-        "python" => Box::new(super::python::PythonExecutor::new(host)?),
-        // score (ADR-0007): an embedded graph language, no process and no
-        // frame. The bridge becomes the top layer of the program's method
-        // table, so a step the language does not own is one host call.
-        "score" => Box::new(super::score::ScoreExecutor::new(host)?),
-        // Induction (ADR-0035; the pipe protocol, ADR-0001): the source string
-        // IS the argv (whitespace-separated, quoted-free — the spawn spec);
-        // the child lives as long as the executor and runs the framed loop
-        // over the line protocol. A `nu` head selects the two-fifo adapter
-        // shape inside the carrier (the nushell PTY carrier retired). That
-        // adapter serves a HAND-WRITTEN nu guest: the .nu file named in the
-        // spec is the program, and it speaks the frames itself. Delivered rows
-        // cannot take this shape for nu — `source` demands a parse-time
-        // constant path (measured: `let p = …; source $p` is `not_a_constant`),
-        // so a runner could only shell out per call, which is `exec` with a
-        // protocol on top and no state or ctx to show for it. nu therefore
-        // rides `exec`; python rides whichever carrier the mount declares,
-        // because its runner can execute a delivered row in-process.
-        // Nothing wraps the spawn: the node's class is what contains the
-        // process (ADR-0003 §1).
-        "induction" => {
+    let Some((carrier, transport)) = resolve(language) else {
+        anyhow::bail!("language not resident-carried by this effector build: {language}");
+    };
+    open(carrier, transport, source, host, encoding)
+}
+
+/// One carrier, one transport: the dispatch this crate always had, with the transport no longer
+/// folded into the language key. Separate from `spawn_executor` so the refusals below are reachable
+/// by a test — a rule that no key can currently express is still a rule worth stating.
+fn open(
+    carrier: Carrier,
+    transport: Transport,
+    source: &str,
+    host: Option<&HostBridge>,
+    encoding: induction_protocol::Encoding,
+) -> Result<Box<dyn Executor>> {
+    // `source` is the spawn spec for the process carriers and the compiled program for the
+    // embedded ones; `encoding` is consumed by the process carriers only (ADR-0037 §2) — the
+    // embedded carriers have no channel.
+    Ok(match (carrier, transport) {
+        // Induction (ADR-0035; the pipe protocol, ADR-0001) over a child this host starts: the
+        // source string IS the argv (whitespace-separated, quoted-free — the spawn spec), and the
+        // child lives as long as the executor. A `nu` head selects the two-fifo adapter inside the
+        // carrier (the nushell PTY carrier retired). That adapter serves a HAND-WRITTEN nu guest:
+        // the .nu file named in the spec is the program and speaks the frames itself. Delivered
+        // rows cannot take this shape for nu — `source` demands a parse-time constant path
+        // (measured: `let p = …; source $p` is `not_a_constant`), so a runner could only shell out
+        // per call, which is `exec` with a protocol on top and no state or ctx to show for it. nu
+        // therefore rides `exec`; python rides whichever carrier the mount declares, because its
+        // runner executes a delivered row in-process. Nothing wraps the spawn: the node's class is
+        // what contains the process (ADR-0003 §1).
+        (Carrier::Induction, Transport::Spawn) => {
             let argv: Vec<String> = shellish_split(source);
             Box::new(super::exec::InductionExecutor::open(
                 super::exec::Endpoint::Spawn(&argv),
@@ -712,18 +777,9 @@ fn spawn_executor(
                 encoding,
             )?)
         }
-        // exec (ADR-0035 — the bare cgi shape, NO protocol): one process
-        // per call — the request JSON is written, stdin closed (EOF is
-        // the script's cue; nushell's `open /dev/stdin` needs exactly
-        // this), stdout read whole as the result. Nothing survives the
-        // call: iterate is an error value, no ctx channel exists, no
-        // residency to sweep. The SKILL shape (user ruling 2026-09-28).
-        // A booth this host did NOT start, reached over a unix socket (ADR-0004 C2). The key
-        // names the TRANSPORT; the frames are still induction's, and `source` is the socket
-        // path rather than an argv. Joining transport to the language string is a shape C1
-        // still has to undo — recording it here keeps the second transport from being a
-        // second dispatch path in the meantime.
-        "induction-socket" => Box::new(super::exec::InductionExecutor::open(
+        // The same frames over a socket a booth already accepted (ADR-0004 C2): `source` is the
+        // path, and a lease holds the connection where a child would have.
+        (Carrier::Induction, Transport::Socket) => Box::new(super::exec::InductionExecutor::open(
             super::exec::Endpoint::Connect {
                 path: std::path::Path::new(source),
                 lease: lease_from_env(),
@@ -732,14 +788,109 @@ fn spawn_executor(
             host,
             encoding,
         )?),
-        "exec" => {
+        // exec (ADR-0035 — the bare cgi shape, NO protocol): one process per call — the request
+        // JSON is written, stdin closed (EOF is the script's cue; nushell's `open /dev/stdin`
+        // needs exactly this), stdout read whole as the result. Nothing survives the call: iterate
+        // is an error value, no ctx channel exists, no residency to sweep. The SKILL shape (user
+        // ruling 2026-09-28).
+        (Carrier::OneShot, Transport::Spawn) => {
             let argv: Vec<String> = shellish_split(source);
             Box::new(super::exec::OneShotExecutor::new(&argv, encoding))
         }
-        // Wasm compiles AT SPAWN (from_source) — its `load` is a no-op;
-        // other carriers load lazily inside `load`. Same executor shape.
-        other => anyhow::bail!("language not resident-carried by this effector build: {other}"),
+        // score (ADR-0007): an embedded graph language, no process and no frame. The bridge
+        // becomes the top layer of the program's method table, so a step the language does not own
+        // is one host call.
+        (Carrier::Score, Transport::Spawn) => Box::new(super::score::ScoreExecutor::new(host)?),
+        #[cfg(feature = "python")]
+        (Carrier::Python, Transport::Spawn) => Box::new(super::python::PythonExecutor::new(host)?),
+        #[cfg(feature = "steel")]
+        (Carrier::Steel, Transport::Spawn) => Box::new(super::steel::SteelExecutor::new(host)?),
+        // A transport a carrier cannot use is a declaration error, not a silent downgrade, and the
+        // sentence says which half is wrong.
+        (Carrier::OneShot, Transport::Socket) => anyhow::bail!(
+            "`exec` is one call and no channel: a one-shot booth has no frames to carry over a socket"
+        ),
+        (carrier, Transport::Socket) => anyhow::bail!(
+            "carrier `{carrier}` is embedded: its frames never leave this process, so a socket transport means nothing here"
+        ),
+        #[cfg(not(feature = "python"))]
+        (Carrier::Python, Transport::Spawn) => {
+            anyhow::bail!("this effector build has no `python` carrier (feature `python` is off)")
+        }
+        #[cfg(not(feature = "steel"))]
+        (Carrier::Steel, Transport::Spawn) => {
+            anyhow::bail!("this effector build has no `steel` carrier (feature `steel` is off)")
+        }
     })
 }
 
 pub type DynExecutor = Box<dyn Executor>;
+
+#[cfg(test)]
+mod transport_tests {
+    use super::{open, resolve, Carrier, Transport};
+
+    /// A transport a carrier cannot use is refused by NAME, not downgraded to the pipe shape: a
+    /// one-shot booth has no channel for frames to travel on, and an embedded carrier's frames
+    /// never leave this process.
+    #[test]
+    fn a_transport_a_carrier_cannot_use_is_refused_by_name() {
+        let said = format!(
+            "{:#}",
+            open(
+                Carrier::OneShot,
+                Transport::Socket,
+                "/tmp/nowhere.s",
+                None,
+                induction_protocol::Encoding::Json
+            )
+            .err()
+            .expect("a one-shot booth cannot ride a socket")
+        );
+        assert!(said.contains("no frames to carry"), "{said}");
+
+        let said = format!(
+            "{:#}",
+            open(
+                Carrier::Score,
+                Transport::Socket,
+                "/tmp/nowhere.s",
+                None,
+                induction_protocol::Encoding::Json
+            )
+            .err()
+            .expect("an embedded carrier cannot ride a socket")
+        );
+        assert!(said.contains("embedded"), "{said}");
+        assert!(said.contains("score"), "the sentence names the carrier: {said}");
+    }
+
+    /// The key that carries a transport names the SAME carrier as the pipe form: that is the point
+    /// of C1 — a socket is a second transport, not a second language.
+    #[test]
+    fn a_socket_key_resolves_to_the_pipe_key_s_carrier() {
+        assert_eq!(
+            resolve("induction-socket"),
+            Some((Carrier::Induction, Transport::Socket))
+        );
+        assert_eq!(
+            resolve("induction"),
+            Some((Carrier::Induction, Transport::Spawn))
+        );
+        assert_eq!(resolve("nonesuch"), None);
+    }
+
+    /// An unknown language is the node's fact about its build, in one sentence (ADR-0014 §4).
+    #[test]
+    fn an_unknown_language_blames_the_build() {
+        let why = super::spawn_executor(
+            "brainfuck",
+            "+++",
+            None,
+            induction_protocol::Encoding::Json,
+        )
+        .err()
+        .expect("an unknown language is refused");
+        assert!(why.to_string().contains("not resident-carried"), "{why}");
+    }
+}

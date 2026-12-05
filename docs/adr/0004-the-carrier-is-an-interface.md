@@ -158,6 +158,14 @@ Two things moved under this record, and one of them clears a prerequisite the Co
 
 The remaining work divides along the decision's own lines, and the split is not arbitrary: **C1 — a transport seam** (pipe as one implementation, so a socket can be another), **C2 — a socket carrier plus the lease lifetime** that makes sharing safe (it is one implementation of C1), **C3 — the payload type** (the widest change: `HostFn`, `Realm::emit`, `Handler`, `aura_booth::Handler`; independent of C1 and C2, and last on purpose).
 
+## Errata (2026-12-05) — the transport is an axis, not a key
+
+C1's substance landed: a carrier is (framing, transport), and the transport is no longer folded into the language match.
+
+- `Carrier` names the framing (`induction`, `exec`, `score`, `python`, `steel`); `Transport` names where its frames travel (`Spawn` — a child this host starts; `Socket` — a booth somebody else accepted on). `resolve(key)` says which pair a mount's language string names, and `open(carrier, transport, …)` is the one dispatch: the same arm set as before, with `induction-socket` no longer carrying an arm of its own. Adding a transport is now one arm, not a second dispatch path.
+- A transport a carrier cannot use is a declaration error, and the sentence names the carrier: `exec` is one call and no channel, so a socket would carry nothing; an embedded carrier's frames never leave this process, so a socket transport means nothing there. `open` is separate from `spawn_executor` so that these sentences are reachable by a test rather than by a key nobody can currently write (`carrier::executor::transport_tests`).
+- What C1 still does not fix, and does not claim to: the deployment's vocabulary. A mount still says `induction-socket` in its language FIELD, because that string belongs to the mount's declaration (prism, aura) — this crate's part was to stop a transport from being a second dispatch path.
+
 ## Errata (2026-12-04) — the lease exists
 
 C2's second half landed, and it landed without touching the protocol: the lease is this side's promise, so renewing it needed no frame.

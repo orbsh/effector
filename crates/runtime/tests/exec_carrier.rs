@@ -744,16 +744,17 @@ fn induction_cbor_byte_payload_reaches_a_bytes_host_unchanged() {
     let seen: Arc<Mutex<Vec<(String, Value, FrameBytes)>>> = Arc::new(Mutex::new(Vec::new()));
     let bridge = {
         let seen = seen.clone();
-        let mut b = HostBridge::default();
-        b.emit_bytes = Some(Arc::new(
-            move |event: &str, data: &Value, bytes: &FrameBytes| {
-                seen.lock()
-                    .unwrap()
-                    .push((event.to_string(), data.clone(), bytes.clone()));
-                Ok(Value::Null)
-            },
-        ));
-        b
+        HostBridge {
+            emit_bytes: Some(Arc::new(
+                move |event: &str, data: &Value, bytes: &FrameBytes| {
+                    seen.lock()
+                        .unwrap()
+                        .push((event.to_string(), data.clone(), bytes.clone()));
+                    Ok(Value::Null)
+                },
+            )),
+            ..HostBridge::default()
+        }
     };
     let s = executors();
     let argv = induction_bin();
