@@ -644,6 +644,20 @@ fn shellish_split(source: &str) -> Vec<String> {
     source.split_whitespace().map(|s| s.to_string()).collect()
 }
 
+/// The lease a connected booth is held by (ADR-0004 C2), in milliseconds.
+/// Unset means the default; `0` means no lease — hold the connection until the
+/// carrier is dropped. Read at dial time, like the other node knobs, so a node
+/// can change it without a rebuild.
+const DEFAULT_LEASE_MS: u64 = 60_000;
+
+fn lease_from_env() -> Option<std::time::Duration> {
+    let ms = std::env::var("EFFECTOR_LEASE_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(DEFAULT_LEASE_MS);
+    (ms > 0).then(|| std::time::Duration::from_millis(ms))
+}
+
 fn spawn_executor(
     language: &str,
     source: &str,
@@ -699,7 +713,10 @@ fn spawn_executor(
         // still has to undo — recording it here keeps the second transport from being a
         // second dispatch path in the meantime.
         "induction-socket" => Box::new(super::exec::InductionExecutor::open(
-            super::exec::Endpoint::Connect(std::path::Path::new(source)),
+            super::exec::Endpoint::Connect {
+                path: std::path::Path::new(source),
+                lease: lease_from_env(),
+            },
             host,
             encoding,
         )?),

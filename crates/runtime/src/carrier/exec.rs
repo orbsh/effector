@@ -78,9 +78,20 @@ use std::sync::{mpsc, Arc, Mutex};
 // ---------------------------------------------------------- induction --
 
 /// One resident induction executor: the framed child, in one of two shapes.
+/// Where a connected booth lives, so the lease's expiry has somewhere to go
+/// back to (ADR-0004 C2). A spawn-shaped carrier has no dial: its life is the
+/// child's, and a dead child is dead.
+struct Dial {
+    path: PathBuf,
+    lease: Option<std::time::Duration>,
+}
+
 pub struct InductionExecutor {
     /// The resident child and everything shared with the reader thread.
     shared: Arc<Shared>,
+    /// Set on `Endpoint::Connect`: how to dial this booth again after a lease
+    /// expired. `None` on every carrier that owns its process.
+    dial: Option<Dial>,
     /// This call's stop handle (ADR-0047 stage two), armed by the dispatch seam.
     /// Per-call state on a per-SLOT object: the serial path arms and then runs with
     /// nothing in between, so it cannot be another call's handle.
@@ -118,6 +129,17 @@ struct Shared {
     /// Why the channel died. Set once; every waiter present and future reads it
     /// instead of parking forever on a child that will never answer.
     dead: Mutex<Option<String>>,
+    /// When this connection was last used: a connected booth is held by a LEASE
+    /// (ADR-0004 C2), and the lease is renewed by work, not by owning a
+    /// descriptor. A spawn-shaped carrier never reads these three fields.
+    last_use: Mutex<std::time::Instant>,
+    /// Calls (and stream pulls) in flight. A lease does not expire under one:
+    /// the peer is working, just not answering yet.
+    in_flight: std::sync::atomic::AtomicUsize,
+    /// The lease ran out and the connection was released. Distinct from `dead`:
+    /// a dead channel is a fault, an expired lease is the design — the next call
+    /// dials again.
+    expired: std::sync::atomic::AtomicBool,
     /// This object's own weak handle, set once at assembly. A call's stop hook has
     /// to outlive the call's `&self` (the control holds it), and the hook's job —
     /// writing one frame — is `&self` work; the weak is what makes that possible
@@ -140,7 +162,14 @@ pub enum Endpoint<'a> {
     /// A booth someone else started, reached over a unix socket. This host owns no process
     /// here: there is no `Child` to kill and EOF is the peer going away, so the lifetime is
     /// the lease's (ADR-0004 C2) — not the descriptor's.
-    Connect(&'a Path),
+    ///
+    /// `lease` is that lifetime. Idle for longer than it, with nothing in flight, and this
+    /// side releases the connection so the booth can reap what it kept for it; the next call
+    /// dials again. `None` keeps the connection until the carrier is dropped.
+    Connect {
+        path: &'a Path,
+        lease: Option<std::time::Duration>,
+    },
 }
 
 enum Out {
@@ -162,6 +191,46 @@ impl Shared {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
+    }
+
+    /// Work happened: the lease starts over.
+    fn renew(&self) {
+        *self
+            .last_use
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = std::time::Instant::now();
+    }
+
+    /// A call is in flight: the lease may not expire under it.
+    fn enter(&self) {
+        self.in_flight
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.renew();
+    }
+
+    fn leave(&self) {
+        self.in_flight
+            .fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        self.renew();
+    }
+
+    /// The lease ran out: release the connection and say so once, so the next
+    /// call can tell "the peer went quiet" from "this channel is broken".
+    fn expire(&self, lease: std::time::Duration) {
+        if self
+            .expired
+            .swap(true, std::sync::atomic::Ordering::Relaxed)
+        {
+            return;
+        }
+        self.fail(format!(
+            "induction carrier: the lease expired (idle {}ms)",
+            lease.as_millis()
+        ));
+    }
+
+    fn lease_expired(&self) -> bool {
+        self.expired.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// The channel is unusable: one reason for every waiter, and no new call
@@ -260,6 +329,7 @@ impl Shared {
             }
         }
         let (tx, rx) = mpsc::channel();
+        self.enter();
         self.pending
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -272,7 +342,7 @@ impl Shared {
         }
         let written = self
             .write_frame(&frame.to_value(), false)
-            .map(|()| Self::await_answer(&rx, frame_id, control));
+            .map(|()| Self::await_answer(&rx, frame_id, control, self));
         // The entries leave whether the frame went out, the child answered, or
         // the send failed: nothing accumulates on a channel that is done.
         self.pending
@@ -283,6 +353,7 @@ impl Shared {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&frame_id);
+        self.leave();
         match written {
             Err(e) => Err(e),
             Ok(answer) => answer,
@@ -302,8 +373,12 @@ impl Shared {
         rx: &mpsc::Receiver<Result<Value>>,
         frame_id: u64,
         control: Option<&crate::carrier::CallControl>,
+        shared: &Shared,
     ) -> Result<Value> {
         loop {
+            // A call that is still waiting is a booth still working: the lease measures
+            // silence, not duration.
+            shared.renew();
             match rx.recv_timeout(std::time::Duration::from_millis(50)) {
                 // The stop flag wins over an answer that arrives behind it. A guest
                 // told to abandon its work usually says so on the way out
@@ -411,6 +486,10 @@ fn read_loop<R: std::io::BufRead>(shared: Arc<Shared>, mut reader: R) {
                 }
             }
         };
+        // A frame arrived, so the peer is alive and the lease starts over. Renewing on the
+        // reader (not only on the caller) is what keeps a stream's long pull from looking
+        // like silence.
+        shared.renew();
         if let Some(result) = ResultFrame::from_value(&msg) {
             // A byte payload belongs to a ctx frame's argument. On a result it would be
             // dropped silently, and a result is the one frame a caller is waiting for.
@@ -547,7 +626,7 @@ impl InductionExecutor {
     ) -> Result<Self> {
         match endpoint {
             Endpoint::Spawn(argv) => Self::spawn_encoded(argv, host, encoding),
-            Endpoint::Connect(path) => Self::connect_encoded(path, host, encoding),
+            Endpoint::Connect { path, lease } => Self::connect_encoded(path, lease, host, encoding),
         }
     }
 
@@ -557,22 +636,93 @@ impl InductionExecutor {
     /// (ADR-0004 C2) and why the spawn shape's EOF rule cannot be reused for it.
     fn connect_encoded(
         path: &Path,
+        lease: Option<std::time::Duration>,
         host: Option<&HostBridge>,
         encoding: Encoding,
     ) -> Result<Self> {
+        let (shared, dial, reader) = Self::connect_parts(path, lease, host, encoding)?;
+        Ok(Self {
+            shared,
+            dial: Some(dial),
+            control: None,
+            child: None,
+            dir: None,
+            reader,
+        })
+    }
+
+    /// One dial, in pieces. The pieces are what a re-dial needs: a whole second `Self` would
+    /// run `Drop` on the way out, and `Drop` fails the very channel this side just adopted.
+    fn connect_parts(
+        path: &Path,
+        lease: Option<std::time::Duration>,
+        host: Option<&HostBridge>,
+        encoding: Encoding,
+    ) -> Result<(Arc<Shared>, Dial, Option<std::thread::JoinHandle<()>>)> {
         let stream = std::os::unix::net::UnixStream::connect(path)
             .map_err(|e| anyhow!("induction carrier: connect {}: {e}", path.display()))?;
         let writer = stream.try_clone().map_err(|e| {
             anyhow!("induction carrier: clone the socket {} : {e}", path.display())
         })?;
-        Ok(Self::from_parts(
-            None,
+        // The reader owns this end of the socket; the lease reaper needs its own handle to
+        // shut the connection down from a third thread.
+        let guard = stream.try_clone().map_err(|e| {
+            anyhow!("induction carrier: clone the socket {} : {e}", path.display())
+        })?;
+        let (shared, reader) = Self::assemble(
             Out::Stream(Box::new(writer)),
             BufReader::new(stream),
-            None,
             host,
             encoding,
-        ))
+        );
+        if let Some(lease) = lease {
+            Self::arm_lease(&shared, lease, guard);
+        }
+        let dial = Dial {
+            path: path.to_path_buf(),
+            lease,
+        };
+        Ok((shared, dial, reader))
+    }
+
+    /// The lease's clock (ADR-0004 C2): a thread that releases the connection once the lease
+    /// runs out with no work in flight.
+    ///
+    /// Expiry is the CARRIER's act, not a guess about the peer: this host promised not to hold
+    /// a resident booth's per-connection state longer than the lease, and the release is the
+    /// only way to keep that promise — a quiet descriptor is indistinguishable from a live one.
+    /// Nothing is renewed by frames on the wire (that would be new protocol for a fact this
+    /// side already knows); the renewal is the work itself.
+    fn arm_lease(shared: &Arc<Shared>, lease: std::time::Duration, stream: std::os::unix::net::UnixStream) {
+        let weak = Arc::downgrade(shared);
+        let tick = std::cmp::max(lease / 4, std::time::Duration::from_millis(20));
+        let _ = std::thread::Builder::new()
+            .name("induction-lease".to_string())
+            .spawn(move || loop {
+                std::thread::sleep(tick);
+                let Some(shared) = weak.upgrade() else {
+                    return;
+                };
+                if shared.lease_expired() || shared.dead_reason().is_some() {
+                    return;
+                }
+                let idle = shared
+                    .last_use
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .elapsed();
+                let busy = shared
+                    .in_flight
+                    .load(std::sync::atomic::Ordering::Relaxed);
+                if busy == 0 && idle >= lease {
+                    shared.expire(lease);
+                    let _ = std::os::unix::net::UnixStream::shutdown(
+                        &stream,
+                        std::net::Shutdown::Both,
+                    );
+                    return;
+                }
+            });
     }
 
     pub fn spawn_encoded(
@@ -613,6 +763,25 @@ impl InductionExecutor {
         host: Option<&HostBridge>,
         encoding: Encoding,
     ) -> Self {
+        let (shared, reader) = Self::assemble(out, reader, host, encoding);
+        Self {
+            shared,
+            dial: None,
+            control: None,
+            child,
+            dir,
+            reader,
+        }
+    }
+
+    /// The channel and its reader thread, without the owner's handles: a connected booth has
+    /// no child, no dir and no `Self` to speak of (its pieces are replaced on re-dial).
+    fn assemble<R: std::io::BufRead + Send + 'static>(
+        out: Out,
+        reader: R,
+        host: Option<&HostBridge>,
+        encoding: Encoding,
+    ) -> (Arc<Shared>, Option<std::thread::JoinHandle<()>>) {
         let shared = Arc::new(Shared {
             out: Mutex::new(out),
             encoding,
@@ -621,6 +790,9 @@ impl InductionExecutor {
             bridges: Mutex::new(HashMap::new()),
             armed: Mutex::new(host.cloned().unwrap_or_default()),
             dead: Mutex::new(None),
+            last_use: Mutex::new(std::time::Instant::now()),
+            in_flight: std::sync::atomic::AtomicUsize::new(0),
+            expired: std::sync::atomic::AtomicBool::new(false),
             me: std::sync::OnceLock::new(),
         });
         let _ = shared.me.set(std::sync::Arc::downgrade(&shared));
@@ -631,13 +803,40 @@ impl InductionExecutor {
                 .spawn(move || read_loop(shared, reader))
                 .ok()
         };
-        Self {
-            shared,
-            control: None,
-            child,
-            dir,
-            reader,
+        (shared, reader)
+    }
+
+    /// The lease released this connection; a call wants a booth again. Dialing again is the
+    /// other half of expiry: an expiry nobody follows with a dial is a carrier that works once.
+    ///
+    /// Only an expired lease re-dials. A channel that died for any other reason stays dead —
+    /// retrying a broken guest would turn a protocol fault into a slow call. The bridge is the
+    /// armed one (the dispatch seam re-arms per call), so the fresh connection answers with
+    /// the same host functions the old one did.
+    fn redial_if_expired(&mut self) -> Result<()> {
+        if !self.shared.lease_expired() {
+            return Ok(());
         }
+        let Some(dial) = &self.dial else {
+            return Ok(());
+        };
+        let (path, lease) = (dial.path.clone(), dial.lease);
+        let host = self
+            .shared
+            .armed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let encoding = self.shared.encoding;
+        let (shared, dial, reader) = Self::connect_parts(&path, lease, Some(&host), encoding)?;
+        // The old reader is already unblocked (the lease shut the socket); its handle is
+        // dropped rather than joined — a teardown that waits on a thread is a teardown that
+        // can hang, and nothing here needs its return value.
+        self.reader = None;
+        self.shared = shared;
+        self.dial = Some(dial);
+        self.reader = reader;
+        Ok(())
     }
 
     /// The fifo-backed spawn (nushell): executor dir + two fifos, child =
@@ -804,6 +1003,7 @@ impl Executor for InductionExecutor {
     }
 
     fn call(&mut self, handler: &str, args: &Value) -> Result<Value> {
+        self.redial_if_expired()?;
         let control = self.control.clone();
         self.shared.exchange(
             FrameKind::Call,
@@ -829,6 +1029,7 @@ impl Executor for InductionExecutor {
     /// must write the envelope. The seam op set is FROZEN (ADR-0037 —
     /// this transitional JSON document retires with CBOR).
     fn iterate(&mut self, op: StreamOp) -> Result<Value> {
+        self.redial_if_expired()?;
         let (kind, event, args, stream_id, fresh) = decompose(&op);
         let control = self.control.clone();
         let reply = self

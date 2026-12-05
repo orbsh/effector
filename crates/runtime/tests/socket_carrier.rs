@@ -16,13 +16,17 @@
     clippy::panic_in_result_fn
 )]
 
-use effector_runtime::carrier::executor::Executors;
+use effector_runtime::carrier::exec::{Endpoint, InductionExecutor};
+use effector_runtime::carrier::executor::{Executor, Executors};
 use effector_runtime::carrier::HostBridge;
 use serde_json::json;
 use std::io::{BufReader, Read, Write};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 fn bin(name: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -98,5 +102,92 @@ fn a_booth_across_a_socket_speaks_the_same_frames() {
     assert!(sock.exists(), "the carrier does not own the booth's lifetime");
     let _ = child.kill();
     let _ = child.wait();
+    let _ = std::fs::remove_file(&sock);
+}
+/// A connected booth is held by a LEASE, not by a descriptor (ADR-0004 C2). Two facts make the
+/// shape usable, and they are each other's premise: an idle connection is RELEASED (so a
+/// resident booth can reap what it kept for this client), and the next call DIALS AGAIN (an
+/// expiry nobody follows with a dial is a carrier that works once).
+///
+/// The relay here plays the resident booth: it accepts in a loop and starts a fresh guest per
+/// connection, which is what lets it tell the test *when* each connection ended.
+#[test]
+fn a_lease_releases_an_idle_connection_and_the_next_call_dials_again() {
+    let sock = PathBuf::from(format!("/tmp/eff-lease-{}.s", std::process::id()));
+    let _ = std::fs::remove_file(&sock);
+    let listener = UnixListener::bind(&sock).expect("bind");
+
+    let dials = Arc::new(AtomicUsize::new(0));
+    let closed = Arc::new(AtomicUsize::new(0));
+    {
+        let (dials, closed) = (dials.clone(), closed.clone());
+        std::thread::spawn(move || loop {
+            let Ok((conn, _)) = listener.accept() else {
+                return;
+            };
+            dials.fetch_add(1, Ordering::SeqCst);
+            let mut child = Command::new(bin("induction_loop"))
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("spawn the guest");
+            let mut to_guest = child.stdin.take().expect("stdin");
+            let from_guest = child.stdout.take().expect("stdout");
+            let up = conn.try_clone().expect("clone");
+            let down = conn.try_clone().expect("clone");
+            let closed = closed.clone();
+            std::thread::spawn(move || pump(BufReader::new(from_guest), up));
+            // This end returns when the PEER closes, which is exactly what the lease does.
+            pump(BufReader::new(down), &mut to_guest);
+            closed.fetch_add(1, Ordering::SeqCst);
+            let _ = child.kill();
+            let _ = child.wait();
+        });
+    }
+
+    let lease = Duration::from_millis(200);
+    let bridge = HostBridge::default();
+    let mut exec = InductionExecutor::open(
+        Endpoint::Connect {
+            path: &sock,
+            lease: Some(lease),
+        },
+        Some(&bridge),
+        induction_protocol::Encoding::Json,
+    )
+    .expect("dial the booth");
+
+    let out = exec
+        .call("echo", &json!({ "say": "before the lease" }))
+        .expect("the socket carrier answers");
+    assert_eq!(out["echoed"]["say"], "before the lease");
+    assert_eq!(dials.load(Ordering::SeqCst), 1, "one connection so far");
+
+    // Nothing calls: the connection must go away on its own, before anything tries to use it
+    // again. (If the release only happened on the next call, the booth would keep the state
+    // for a client that is already gone.)
+    let deadline = Instant::now() + lease * 10;
+    while closed.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(
+        closed.load(Ordering::SeqCst),
+        1,
+        "the idle connection was released by the lease"
+    );
+
+    let out = exec
+        .call("echo", &json!({ "say": "after the lease" }))
+        .expect("the next call dials again");
+    assert_eq!(out["echoed"]["say"], "after the lease");
+    assert_eq!(
+        dials.load(Ordering::SeqCst),
+        2,
+        "the expired lease was followed by a dial"
+    );
+
+    drop(exec);
+    assert!(sock.exists(), "the carrier does not own the booth's lifetime");
     let _ = std::fs::remove_file(&sock);
 }

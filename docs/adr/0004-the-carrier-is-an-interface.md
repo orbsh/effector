@@ -158,6 +158,17 @@ Two things moved under this record, and one of them clears a prerequisite the Co
 
 The remaining work divides along the decision's own lines, and the split is not arbitrary: **C1 — a transport seam** (pipe as one implementation, so a socket can be another), **C2 — a socket carrier plus the lease lifetime** that makes sharing safe (it is one implementation of C1), **C3 — the payload type** (the widest change: `HostFn`, `Realm::emit`, `Handler`, `aura_booth::Handler`; independent of C1 and C2, and last on purpose).
 
+## Errata (2026-12-04) — the lease exists
+
+C2's second half landed, and it landed without touching the protocol: the lease is this side's promise, so renewing it needed no frame.
+
+- **The connection is released by itself.** `Endpoint::Connect { path, lease }` carries the lifetime at the seam, and a reaper thread shuts the socket once `lease` has passed with no call in flight (`carrier::exec::Shared::expire`). The booth's own end of that promise is the EOF it already knows how to see; nothing new goes on the wire.
+- **The next call dials again.** Expiry without a re-dial is a carrier that works once, so a call that meets an expired lease connects afresh (`redial_if_expired`) and carries the armed bridge with it. Only an EXPIRED lease re-dials: a channel that died of a protocol fault stays dead, because retrying a broken guest turns a fault into a slow call.
+- **Renewal is the work itself.** `exchange` enters/leaves the in-flight count, the answer wait renews every tick, and the reader renews on every frame — so a long call or a long stream pull is never mistaken for silence, and a booth that is merely quiet between turns is released on time.
+- **The knob.** The `induction-socket` language key reads `EFFECTOR_LEASE_MS` (default 60000; `0` holds the connection until the carrier is dropped). A caller that wants a different lifetime passes it to `Endpoint::Connect` directly.
+
+What is still missing, and is not smaller for being named here: the RESIDENT booth that serves that socket (the witness is still a relay in the test, `socket_carrier::a_lease_releases_an_idle_connection_and_the_next_call_dials_again`), and the dead-peer case DURING a call — a call in flight holds the lease, so a peer that stops answering mid-call is still discovered by the stop path or by a failed write, not by expiry.
+
 ## Related records
 
 ADR-0002 (a booth is a body), ADR-0003 (the environment model), gravity's ADR-0013 (encoding is a transport axis — per-leg negotiation), gravity's ADR-0007 (model configuration), induction's frame protocol.
