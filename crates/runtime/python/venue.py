@@ -84,7 +84,7 @@ def _mount_door():
         retired = []
         for entry in _lists:
             entry[4] = False
-            retired.extend(remove(entry[1], row_id) for row_id in entry[3])
+            retired.append(drop(entry[1], "list"))
         _lists.clear()
         result = hit(where)
         frames = []
@@ -330,6 +330,17 @@ def patch(slot, path, value, op="replace", id=None):
             raise ValueError(f"patch: the row id must be a non-empty string (got {id!r})")
         out["id"] = id
     return out
+
+
+def drop(slot, kind="list"):
+    """Take a slot's NAME out of the renderer's table (fluxen ADR 0058).
+
+    A slot's life is the drawing that asked for it. Dropping the name is what ends that life: rows
+    were already gone with the tree, but the table kept an entry per drawing for the whole session.
+    """
+    if kind not in ("list", "data", "value"):
+        raise ValueError(f'drop: kind must be "list", "data" or "value" (got {kind!r})')
+    return {"action": "drop", "slot": _slot(slot, "drop"), "kind": kind}
 
 
 def tmpl(name, data, params=()):
