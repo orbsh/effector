@@ -272,6 +272,19 @@ def ctx_iterate(booth_type, booth_key, handler, args=None):
         .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("venue prelude: {e}")))?;
     }
 
+    // The node vocabulary (ADR-0061 §4): the renderer's own node shapes as builders, so a page
+    // writes `text("hi")` and not the wire dict. It knows no name; `sink=` reaches `land` at call
+    // time, when a page is being drawn.
+    {
+        let globals = module.dict();
+        py.run(
+            CString::new(include_str!("../../python/nodes.py"))?.as_c_str(),
+            Some(&globals),
+            Some(&globals),
+        )
+        .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("nodes prelude: {e}")))?;
+    }
+
     // Execute the module body with the module dict as globals so the
     // decorators resolve `on` (bound above, before the body runs).
     let globals = module.dict();

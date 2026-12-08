@@ -1,0 +1,249 @@
+# pyright: reportUndefinedVariable=false
+# `land` comes from the venue prelude: both are injected into the same namespace before a body runs.
+"""The node vocabulary a page draws with — the wire's own shapes, as builders.
+
+The renderer (fluxen's `accrete`) parses one tagged tree: `{"type": "...", ...}` with absent keys
+meaning absent fields (a `null` is meaningless on this wire). These builders are the courtesy
+layer over that: keyword in, wire dict out, `None` dropped, and the *channel* keywords
+(`source=`/`sink=`) folded into the wire's `Source`/`Sink` shape so a page never writes
+`{"slot": ...}` by hand.
+
+The shapes mirror reflux's `reflux/sdk/builders.py` — the reference SDK — node for node, so a page
+written for one reads the same in the other. Not ported here: the profile's `variant=` token lane
+(a class name is the venue's stylesheet decision, not the wire's) and pydantic validation.
+"""
+
+
+def _drop_none(**kw):
+    """The keyword arguments minus the `None`s; empty collapses to `None` (absent, never null)."""
+    out = {k: v for k, v in kw.items() if v is not None}
+    return out or None
+
+
+def _slot_of(value):
+    """A signal reads as the slot it writes through; anything else is itself."""
+    slot = getattr(value, "slot", None)
+    return slot if isinstance(slot, str) else value
+
+
+def as_source(value=None, default=None, constants=True):
+    """A read channel — `source=`, or a node's positional value as its fallback.
+
+    A bare string names a slot; a dict is a `Source` already; a constant is the fallback of a
+    literal-only node. `default` is the positional value folded in, exactly as `{slot, default}`
+    means in the wire.
+    """
+    entry = _address(_slot_of(value), "source", "slot", constants=constants)
+    if default is not None and "default" not in entry:
+        entry["default"] = default
+    return entry or None
+
+
+def as_sink(value=None):
+    """A write channel — `sink=` names a destination; a callable is a landing point.
+
+    A bare string is the destination. A callable is the other kind of landing point — a handler
+    written where the frame that sends to it is written — and it becomes this page's name for it.
+    """
+    if isinstance(value, str):
+        return {"dest": value} if value else None
+    if callable(value) and not isinstance(value, type):
+        return {"dest": land(value)}
+    return _address(value, "sink", "dest") or None
+
+
+def _address(value, name, key, constants=False):
+    """One channel's entry: a dict is the address as written, a string is its name."""
+    if value is None:
+        return {}
+    if isinstance(value, dict):
+        return dict(value)
+    if isinstance(value, str):
+        return {key: value}
+    if constants:
+        return {"default": value}
+    raise TypeError(
+        f"{name}= takes a string, a dict or a constant, got {value!r} — write "
+        f"{name}=<name> or {name}=None"
+    )
+
+
+def _as_set(value):
+    """A set-valued attribute (`submit`): the wire writes a list whatever the caller passed."""
+    if value is None:
+        return None
+    return [value] if isinstance(value, str) else list(value)
+
+
+def frame(*children, accept=None, draggable=None, grid=None, horizontal=None, selector=None,
+          style=None, source=None, sink=None, id=None):
+    """A box: it can read a slot, carry a child list, and (with a sink) be a landing."""
+    return _drop_none(
+        type="frame",
+        attrs=_drop_none(accept=accept, draggable=draggable, grid=grid, horizontal=horizontal,
+                         selector=selector, style=style),
+        source=as_source(source, constants=False),
+        sink=as_sink(sink),
+        id=id,
+        children=list(children) or None,
+    )
+
+
+def canvas(value=None, *, height=None, selector=None, width=None, source=None, options=None,
+           url=None, id=None):
+    return _drop_none(
+        type="canvas",
+        attrs=_drop_none(height=height, selector=selector, width=width),
+        source=as_source(source, default=value),
+        id=id,
+        options=options,
+        url=url,
+    )
+
+
+def forcegraph(value=None, *, height=None, selector=None, width=None, source=None, style=None,
+               theme=None, id=None):
+    return _drop_none(
+        type="forcegraph",
+        attrs=_drop_none(height=height, selector=selector, width=width),
+        source=as_source(source, default=value),
+        theme=as_source(theme),
+        id=id,
+        style=style,
+    )
+
+
+def panel(*children, direction=None, dismiss=None, place=None, replace_header=None,
+          selector=None, state=None, width=None, left=None, right=None, top=None, bottom=None,
+          source=None, id=None):
+    return _drop_none(
+        type="panel",
+        attrs=_drop_none(direction=direction, dismiss=dismiss, place=place,
+                         replace_header=replace_header, selector=selector, state=state,
+                         width=width, left=left, right=right, top=top, bottom=bottom),
+        source=as_source(source, constants=False),
+        id=id,
+        children=list(children) or None,
+    )
+
+
+def loom(*children, reset=None, selector=None, sends=None, submit=None, sink=None, tag=None,
+         id=None):
+    return _drop_none(
+        type="loom",
+        attrs=_drop_none(reset=reset, selector=selector, sends=sends, submit=_as_set(submit)),
+        sink=as_sink(sink),
+        id=id,
+        children=list(children) or None,
+        tag=tag,
+    )
+
+
+def svg(*children, height=None, selector=None, width=None, id=None):
+    return _drop_none(
+        type="svg",
+        attrs=_drop_none(height=height, selector=selector, width=width),
+        id=id,
+        children=list(children) or None,
+    )
+
+
+def path(value=None, *, horizontal=None, selector=None, source=None, id=None):
+    return _drop_none(
+        type="path",
+        attrs=_drop_none(horizontal=horizontal, selector=selector),
+        source=as_source(source, default=value),
+        id=id,
+    )
+
+
+def tiles(*children, dir=None, fields=None, header=None, selector=None, step=None, window=None,
+          wrap=None, source=None, id=None):
+    """One container for a slot's items: `window` says how many are on it, `step` what advances."""
+    return _drop_none(
+        type="tiles",
+        attrs=_drop_none(dir=dir, fields=fields, header=header, selector=selector, step=step,
+                         window=window, wrap=wrap),
+        source=as_source(source, constants=False),
+        id=id,
+        children=list(children) or None,
+    )
+
+
+def entry(*children, horizontal=None, selector=None, id=None):
+    """One item — the row `tiles` turns a projected entry into."""
+    return _drop_none(
+        type="entry",
+        attrs=_drop_none(horizontal=horizontal, selector=selector),
+        id=id,
+        children=list(children) or None,
+    )
+
+
+def button(value=None, *, oneshot=False, selector=None, source=None, id=None):
+    return _drop_none(
+        type="button",
+        attrs=_drop_none(oneshot=oneshot, selector=selector),
+        source=as_source(source, default=value),
+        id=id,
+    )
+
+
+def image(value=None, *, desc=None, height=None, selector=None, thumb=False, width=None,
+          source=None, id=None):
+    return _drop_none(
+        type="image",
+        attrs=_drop_none(desc=desc, height=height, selector=selector, thumb=thumb, width=width),
+        source=as_source(source, default=value),
+        id=id,
+    )
+
+
+def input(*, horizontal=None, selector=None, source=None, emit=None, kind=None, multiline=None,
+          placeholder=None, tag=None, id=None):
+    """A text field: `source` is what it holds, `emit` says when a change leaves."""
+    return _drop_none(
+        type="input",
+        attrs=_drop_none(horizontal=horizontal, selector=selector),
+        source=as_source(source, constants=False),
+        placeholder=as_source(placeholder),
+        id=id,
+        emit=emit,
+        kind=kind,
+        multiline=multiline,
+        tag=tag,
+    )
+
+
+def picker(*, dir=None, expand=None, multiple=None, selector=None, source=None, kind=None,
+           options=None, tag=None, id=None):
+    return _drop_none(
+        type="picker",
+        attrs=_drop_none(dir=dir, expand=expand, multiple=multiple, selector=selector),
+        source=as_source(source),
+        options=as_source(options),
+        id=id,
+        kind=kind,
+        tag=tag,
+    )
+
+
+def color(*, selector=None, source=None, emit=None, tag=None, id=None):
+    """A colour field: what it packs is the whole `L C H` triple a colour member reads."""
+    return _drop_none(
+        type="color",
+        attrs=_drop_none(selector=selector),
+        source=as_source(source),
+        id=id,
+        emit=emit,
+        tag=tag,
+    )
+
+
+def text(value=None, *, format=None, selector=None, source=None, id=None):
+    return _drop_none(
+        type="text",
+        attrs=_drop_none(format=format, selector=selector),
+        source=as_source(source, default=value),
+        id=id,
+    )

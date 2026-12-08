@@ -1,0 +1,108 @@
+// The subject is the python carrier: without the feature it does not exist.
+#![cfg(feature = "python")]
+
+//! ADR-0061 §4: a page draws with the renderer's own node shapes. The builders are the courtesy
+//! layer over the wire — one tagged tree, absent keys for absent fields — and the channel keywords
+//! fold into `Source`/`Sink` so a page never writes `{"slot": ...}` by hand.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use effector_runtime::carrier::python::introspect;
+use serde_json::json;
+
+const SCRIPT: &str = r#"
+def interface_schema(args=None):
+    return {"nodes": [
+        text("hi"),
+        text(source="list.n"),
+        text("5", format="$"),
+        button("Go", oneshot=True),
+        image("u.png", desc="a picture", thumb=True),
+        input(source="draft", kind="text", multiline=True),
+        frame(text("a"), horizontal=True, sink="list.echo"),
+        tiles(source="list.items", window={"size": 3}),
+        entry(text("row"), horizontal=True),
+        panel(text("inside"), place="right", state="closed"),
+    ]}
+"#;
+
+fn schema() -> serde_json::Value {
+    introspect(SCRIPT, Some(&json!({"ui": "ui:"}))).unwrap()
+}
+
+#[test]
+fn a_text_is_a_value_and_an_address() {
+    let s = schema();
+    let nodes = s["nodes"].as_array().unwrap();
+    assert_eq!(nodes[0], json!({"type": "text", "source": {"default": "hi"}}));
+    assert_eq!(nodes[1], json!({"type": "text", "source": {"slot": "list.n"}}));
+    assert_eq!(
+        nodes[2],
+        json!({"type": "text", "attrs": {"format": "$"}, "source": {"default": "5"}}),
+        "a format rides attrs, never the value"
+    );
+}
+
+#[test]
+fn a_control_reads_a_value_and_a_frame_carries_its_children() {
+    let s = schema();
+    let nodes = s["nodes"].as_array().unwrap();
+    assert_eq!(
+        nodes[3],
+        json!({"type": "button", "attrs": {"oneshot": true}, "source": {"default": "Go"}})
+    );
+    assert_eq!(
+        nodes[4],
+        json!({
+            "type": "image",
+            "attrs": {"desc": "a picture", "thumb": true},
+            "source": {"default": "u.png"}
+        }),
+        "a `thumb=False` default is a value, not an absent field"
+    );
+    assert_eq!(
+        nodes[5],
+        json!({"type": "input", "source": {"slot": "draft"}, "kind": "text", "multiline": true}),
+        "an empty attrs block is absent, not an empty object"
+    );
+    assert_eq!(
+        nodes[6],
+        json!({
+            "type": "frame",
+            "attrs": {"horizontal": true},
+            "sink": {"dest": "list.echo"},
+            "children": [{"type": "text", "source": {"default": "a"}}]
+        }),
+        "a frame's children are the tree, and its sink names a destination"
+    );
+    assert_eq!(
+        nodes[7],
+        json!({"type": "tiles", "attrs": {"window": {"size": 3}}, "source": {"slot": "list.items"}})
+    );
+    assert_eq!(
+        nodes[8],
+        json!({"type": "entry", "attrs": {"horizontal": true}, "children": [{"type": "text", "source": {"default": "row"}}]})
+    );
+    assert_eq!(
+        nodes[9],
+        json!({
+            "type": "panel",
+            "attrs": {"place": "right", "state": "closed"},
+            "children": [{"type": "text", "source": {"default": "inside"}}]
+        })
+    );
+}
+
+#[test]
+fn a_container_refuses_a_bare_constant() {
+    let err = introspect(
+        r#"
+def interface_schema(args=None):
+    return {"nodes": [frame(source=3)]}
+"#,
+        Some(&json!({"ui": "ui:"})),
+    )
+    .expect_err("a container reads a slot, not a literal");
+    let text = format!("{err:#}");
+    assert!(text.contains("source="), "the error names the keyword: {text}");
+}
