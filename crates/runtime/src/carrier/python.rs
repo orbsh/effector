@@ -329,12 +329,15 @@ def ctx_iterate(booth_type, booth_key, handler, args=None):
                 // bare pattern string dropped `auth` on the way to the schema, so `@on("ui:*",
                 // auth=True)` declared a gate the host never saw.
                 let mut entry = serde_json::Map::new();
-                entry.insert("pattern".into(), Value::String(pair.0));
+                entry.insert("pattern".into(), Value::String(pair.0.clone()));
                 if !pair.1.is_empty() {
                     // The address travels with the pattern too: `key="device"` on a wildcard is
                     // what makes a landing one SCREEN's, not one booth's.
                     entry.insert("key".into(), Value::String(pair.1));
                 }
+                // `@on` binds a handler under the EVENT string, so a wildcard's function is named
+                // by the pattern — say it, or a delivery would look for the concrete name.
+                entry.insert("entry".into(), Value::String(pair.0.clone()));
                 if pair.2 {
                     entry.insert("auth".into(), Value::Bool(true));
                 }
