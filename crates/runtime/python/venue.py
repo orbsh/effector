@@ -46,9 +46,154 @@ def _mount_door():
         hit = _pages.get(where.get("path", "/"))
         if hit is None:
             return None
-        return hit(where)
+        result = hit(where)
+        _answer(result, envelope.get("device"))
+        return result
 
     return _location_door
+
+
+def _answer(result, device):
+    """A page's answer is a frame: the renderer's action list, addressed to the screen that asked.
+
+    Which screen: the one whose location opened the page. No address = no answer (a broadcast of
+    one booth's view would land on every screen the venue has).
+    """
+    if result is None or not isinstance(device, str) or not device:
+        return
+    frames = [result] if isinstance(result, dict) else result
+    if not isinstance(frames, list) or not frames:
+        return
+    ctx.emit(
+        _aura_json.dumps(
+            {
+                "event": _namespace() + "view",
+                "data": {"device": device, "data": frames},
+            }
+        )
+    )
+
+
+# ── the frame layer ─────────────────────────────────────────────────────────────────────────────
+# The renderer's `Content` operations (fluxen): the same eight reflux writes, the reference
+# (ADR-0061). A view composes these; the adapter carries the list. Shape is checked here, not in
+# the renderer, so a typo fails where it is built.
+
+_ACTIONS = frozenset(
+    {"create", "tmpl", "set", "append", "remove", "move", "patch", "empty"}
+)
+
+
+def _slot(name, what):
+    if not isinstance(name, str) or not name:
+        raise ValueError(f"{what}: the slot name must be a non-empty string (got {name!r})")
+    return name
+
+
+def _slot_or_root(name, what):
+    return "" if name == "" else _slot(name, what)
+
+
+def _pointer(path, what):
+    if not isinstance(path, str) or (path != "" and not path.startswith("/")):
+        raise ValueError(
+            f"{what}: {path!r} is not a JSON Pointer ('' or a string starting with '/')"
+        )
+    return path
+
+
+def _position(position, what):
+    if not isinstance(position, int) or isinstance(position, bool):
+        raise ValueError(f"{what}: position must be an int (got {position!r})")
+    return position
+
+
+def create(data):
+    """Replace the page's layout root."""
+    return {"action": "create", "slot": "", "data": data}
+
+
+def set(slot, data):
+    """Replace the node in the named slot."""
+    return {"action": "set", "slot": _slot(slot, "set"), "data": data}
+
+
+def append(slot, data, position=0):
+    """Add a row to the list slot; `position` 0 = the tail (and left off the wire)."""
+    op = {"action": "append", "slot": _slot(slot, "append"), "data": data}
+    position = _position(position, "append")
+    if position != 0:
+        op["position"] = position
+    return op
+
+
+def remove(slot, id):
+    """Drop the row carrying `id` from the list slot."""
+    if not isinstance(id, str) or not id:
+        raise ValueError(f"remove: the row id must be a non-empty string (got {id!r})")
+    return {"action": "remove", "slot": _slot(slot, "remove"), "id": id}
+
+
+def move(slot, id, position):
+    """Move the row `id` (already in the list) to `position`; always written."""
+    if not isinstance(id, str) or not id:
+        raise ValueError(f"move: the row id must be a non-empty string (got {id!r})")
+    return {
+        "action": "move",
+        "slot": _slot(slot, "move"),
+        "id": id,
+        "position": _position(position, "move"),
+    }
+
+
+def patch(slot, path, value, op="replace", id=None):
+    """Change one value by JSON Pointer: `slot == ""` is the root, `id` picks a list row."""
+    if op not in ("replace", "append"):
+        raise ValueError(f'patch: op must be "replace" or "append" (got {op!r})')
+    out = {
+        "action": "patch",
+        "slot": _slot_or_root(slot, "patch"),
+        "path": _pointer(path, "patch"),
+        "op": op,
+        "value": value,
+    }
+    if id is not None:
+        if not isinstance(id, str) or not id:
+            raise ValueError(f"patch: the row id must be a non-empty string (got {id!r})")
+        out["id"] = id
+    return out
+
+
+def tmpl(name, data, params=()):
+    """Register a template: a tree with `$name` holes and the names it takes."""
+    if not isinstance(name, str) or not name:
+        raise ValueError(f"tmpl: the name must be a non-empty string (got {name!r})")
+    if isinstance(data, str):
+        try:
+            data = _aura_json.loads(data)
+        except ValueError:
+            raise ValueError(f"tmpl {name!r}: the body is not JSON") from None
+    if not isinstance(data, (dict, list)):
+        raise ValueError(f"tmpl {name!r}: the body must be a node or a list of them")
+    names = list(params)
+    if any(not isinstance(p, str) or not p for p in names):
+        raise ValueError(f"tmpl {name!r}: params are names (got {names!r})")
+    return {"action": "tmpl", "name": name, "params": names, "data": data}
+
+
+def empty():
+    """An op that does nothing."""
+    return {"action": "empty"}
+
+
+def draw(*operations):
+    """One answer = one frame: the operations, in order, nothing wrapping them."""
+    if not operations:
+        raise ValueError("draw: a frame carries at least one operation")
+    for op in operations:
+        if not isinstance(op, dict) or op.get("action") not in _ACTIONS:
+            raise ValueError(f"draw: {op!r} is not one of the frame's actions")
+    return list(operations)
 
 
 def page(path):
