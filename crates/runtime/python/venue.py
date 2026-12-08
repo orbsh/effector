@@ -233,8 +233,7 @@ def _is_signal(value):
 def _region_slot():
     """A slot name for one conditional site: nothing else reads it, so nothing else can collide."""
     _region_seq[0] += 1
-    page = (_page_path[0] or "/").strip("/").replace("/", ".") or "root"
-    return f"__when.{page}.{_region_seq[0]}"
+    return f"{_site_prefix()}.__when.{_region_seq[0]}"
 
 
 def _region_bind(cond, slot, then_node, else_node):
@@ -284,11 +283,23 @@ def _field_bind(sig, slot, pointer):
     _core_api["effect"](redraw)
 
 
+def _site_prefix():
+    """Where a name this drawing invents hangs: the island it was drawn in, else the page.
+
+    An island owns everything under its prefix, so its `dispose()` can find the lists and regions a
+    component made — a name hung off the page alone would survive the instance that asked for it.
+    """
+    scope = _current.get()
+    if scope is not None:
+        return scope.name
+    page = (_page_path[0] or "/").strip("/").replace("/", ".") or "root"
+    return f"__page__.{page}"
+
+
 def _list_slot():
     """A slot name no other drawing used: a reclaimed name would meet rows it did not put there."""
     _list_seq[0] += 1
-    page = (_page_path[0] or "/").strip("/").replace("/", ".") or "root"
-    return f"__rows.{page}.{_list_seq[0]}"
+    return f"{_site_prefix()}.__rows.{_list_seq[0]}"
 
 
 def _row_node(row, view, slot):

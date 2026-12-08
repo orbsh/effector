@@ -58,16 +58,29 @@ class IslandScope:
         return f"{self.name}.{segment}"
 
     def dispose(self):
-        """Forget every drawing under this instance's prefix.
+        """Stop every drawing under this instance's prefix.
 
-        State on a closure is the component's own and dies with it; what lives in the session is
-        the binding between a signal and a slot, and that is what this drops.
+        State on a closure is the component's own and dies with it; what lives in the session are
+        the bindings between signals and slots, and they come in four kinds — a plain binding, a
+        field inside a drawn node, a list's rows, a conditional's branch. All four hang off the
+        prefix, so one walk stops all of them; a kind left out would keep answering for an instance
+        that is gone.
+
+        The entries stay in their collections on purpose: the door's turn retires each of them and
+        owes the slot a `drop`, and a name taken out here would be gone before anything said so.
         """
         prefix = self.name
-        for entry in list(_bindings):
-            if entry[1] == prefix or entry[1].startswith(prefix + "."):
+
+        def mine(slot):
+            return slot == prefix or slot.startswith(prefix + ".")
+
+        for entry in _bindings:
+            if mine(entry[1]):
                 entry[3] = False
-                _bindings.remove(entry)
+        for collection, live in ((_fields, 3), (_lists, 4), (_regions, 4)):
+            for entry in collection:
+                if mine(entry[1]):
+                    entry[live] = False
 
     def __repr__(self):
         return f"IslandScope({self.name!r})"
