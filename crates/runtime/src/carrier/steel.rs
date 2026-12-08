@@ -216,6 +216,8 @@ struct OnDecl {
     event: String,
     key: String,
     auth: bool,
+    /// ADR-0058 §1: the delivery is not kept (no row, no cursor, no replay).
+    transient: bool,
     handler: SteelVal,
 }
 
@@ -282,12 +284,13 @@ fn collect_on(event: String, opts: SteelVal, handler: SteelVal) -> Result<SteelV
         });
         return Ok(handler);
     }
-    let (key, auth) = on_opts(&opts)?;
+    let (key, auth, transient) = on_opts(&opts)?;
     DECLARATIONS.with(|d| {
         d.borrow_mut().push(OnDecl {
             event,
             key,
             auth,
+            transient,
             handler: handler.clone(),
         })
     });
@@ -297,7 +300,7 @@ fn collect_on(event: String, opts: SteelVal, handler: SteelVal) -> Result<SteelV
 /// Read a declaration's options hash: `key` (the payload field carrying the instance) and `auth`
 /// (serve this event only to senders with a bound user). Absent = the empty string / false, so
 /// `(hash)` declares a keyless public subscription.
-fn on_opts(opts: &SteelVal) -> Result<(String, bool), String> {
+fn on_opts(opts: &SteelVal) -> Result<(String, bool, bool), String> {
     let SteelVal::HashMapV(map) = opts else {
         return Err(
             "on: the second argument is the declaration's options hash — (on \"ui:x\" (hash \"key\" \"user_id\" \"auth\" #t) handler)"
@@ -315,7 +318,12 @@ fn on_opts(opts: &SteelVal) -> Result<(String, bool), String> {
         Some(other) => return Err(format!("on: `auth` must be a boolean, got {other:?}")),
         None => false,
     };
-    Ok((key, auth))
+    let transient = match get("transient") {
+        Some(SteelVal::BoolV(b)) => *b,
+        Some(other) => return Err(format!("on: `transient` must be a boolean, got {other:?}")),
+        None => false,
+    };
+    Ok((key, auth, transient))
 }
 
 /// Seal the activation phase: after this, `on`/`ctx.on` are error values.
@@ -440,6 +448,10 @@ pub fn introspect(source: &str) -> ExecResult {
             if decl.auth {
                 entry.insert("auth".into(), Value::Bool(true));
             }
+            if decl.transient {
+                // ADR-0058 §1: the keeping travels with the declaration, like the gate.
+                entry.insert("transient".into(), Value::Bool(true));
+            }
             wildcards.push(Value::Object(entry));
             continue;
         }
@@ -451,6 +463,9 @@ pub fn introspect(source: &str) -> ExecResult {
         // the same place): one entry per event, so the event name is written once.
         if decl.auth {
             entry.insert("auth".into(), Value::Bool(true));
+        }
+        if decl.transient {
+            entry.insert("transient".into(), Value::Bool(true));
         }
         receives.insert(decl.event.clone(), Value::Object(entry));
     }

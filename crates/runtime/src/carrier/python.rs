@@ -82,15 +82,19 @@ fn load_module<'py>(
             let mut key = String::new();
             // The event's own knobs ride the DECORATOR (one place per event): `key` names the
             // payload field carrying the instance, `auth` says the event is served only to senders
-            // with a bound user. A separate auth table keyed by event would be the same name
-            // written twice.
+            // with a bound user, `transient` says it is not kept (ADR-0058 §1). A separate table
+            // keyed by event would be the same name written twice.
             let mut auth = false;
+            let mut transient = false;
             if let Some(kw) = kw {
                 if let Some(k) = kw.get_item("key")? {
                     key = k.extract()?;
                 }
                 if let Some(a) = kw.get_item("auth")? {
                     auth = a.extract()?;
+                }
+                if let Some(t) = kw.get_item("transient")? {
+                    transient = t.extract()?;
                 }
             }
             let event = first.extract::<String>()?;
@@ -114,7 +118,7 @@ fn load_module<'py>(
                 // calls (by the reserved name), so fall through to the same
                 // binder with an empty key.
             }
-            reg.append((event.clone(), key, auth))?;
+            reg.append((event.clone(), key, auth, transient))?;
             // The returned decorator binds the function under the EVENT
             // NAME — event delivery addresses handlers by event name, so
             // the module must expose them there. The module handle is
@@ -266,7 +270,7 @@ def ctx_iterate(booth_type, booth_key, handler, args=None):
         let mut receives = serde_json::Map::new();
         let mut wildcards: Vec<Value> = Vec::new();
         for item in reg.iter() {
-            let pair: (String, String, bool) = match item.extract() {
+            let pair: (String, String, bool, bool) = match item.extract() {
                 Ok(p) => p,
                 Err(e) => {
                     return Err(pyo3::exceptions::PyRuntimeError::new_err(format!(
@@ -285,6 +289,10 @@ def ctx_iterate(booth_type, booth_key, handler, args=None):
                 if pair.2 {
                     entry.insert("auth".into(), Value::Bool(true));
                 }
+                if pair.3 {
+                    // ADR-0058 §1: the keeping is a property of THIS receive, like the gate.
+                    entry.insert("transient".into(), Value::Bool(true));
+                }
                 wildcards.push(Value::Object(entry));
                 continue;
             }
@@ -296,6 +304,9 @@ def ctx_iterate(booth_type, booth_key, handler, args=None):
             // beside `receives`, it is a property of THIS receive.
             if pair.2 {
                 entry.insert("auth".into(), Value::Bool(true));
+            }
+            if pair.3 {
+                entry.insert("transient".into(), Value::Bool(true));
             }
             receives.insert(pair.0, Value::Object(entry));
         }
