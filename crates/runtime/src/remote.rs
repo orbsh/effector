@@ -577,16 +577,6 @@ fn build_host_bridge(
             // script's perspective; spawn_blocking isolation makes the
             // await of the oneshot's blocking recv safe.
             match op_rx.blocking_recv() {
-                // A DISPATCHED JOB THAT PARKED IS A WAIT, not a value (effector ADR-0008). The
-                // booth hands a suspended run back as a value — the door carries answers and
-                // does not know what parking is — so the state arrives inside
-                // `ops[i].result.value.parked`. The program's step cannot be answered with it:
-                // it suspends, and the parked value names which run the answer belongs to.
-                Ok(Ok(v)) if name == "dispatch" => match parked_key(&v) {
-                    Ok(Some(key)) => Ok(serde_json::json!({ "$park": { "key": key } })),
-                    Ok(None) => Ok(v),
-                    Err(why) => Err(anyhow::anyhow!("{why}")),
-                },
                 Ok(Ok(v)) => Ok(v),
                 Ok(Err(e)) => Err(anyhow::anyhow!("{e}")),
                 Err(_) => Err(anyhow::anyhow!("host call dropped")),
@@ -1312,91 +1302,3 @@ mod machine_tests {
     }
 }
 
-/// The key a parked dispatch names, or why the answer cannot be one (effector ADR-0008).
-///
-/// A booth hands a suspended run back as a VALUE — the door carries answers and does not know
-/// what parking is — so the state arrives inside `ops[i].result.value.parked`. One dispatch
-/// carries one wait: two parked steps have no single key an answer could name, and a caller that
-/// picked one would be inventing which wait the person answered.
-fn parked_key(outcome: &serde_json::Value) -> Result<Option<String>, String> {
-    let ops = outcome
-        .get("ops")
-        .and_then(serde_json::Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    let mut keys: Vec<String> = Vec::new();
-    for op in ops {
-        let parked = op
-            .get("result")
-            .and_then(|result| result.get("value"))
-            .and_then(|value| value.get("parked"));
-        let Some(parked) = parked else { continue };
-        // A score run hands out `tokens` (one per waiting step, the engine's); a booth that
-        // parks a single step may state `token` directly. Both are the same fact.
-        let token = parked
-            .get("token")
-            .and_then(serde_json::Value::as_u64)
-            .or_else(|| {
-                parked
-                    .get("tokens")
-                    .and_then(serde_json::Value::as_array)
-                    .and_then(|tokens| tokens.iter().filter_map(serde_json::Value::as_u64).min())
-            });
-        let Some(token) = token else {
-            return Err("the parked value names no token".to_string());
-        };
-        let origin = parked
-            .get("origin")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or("-");
-        keys.push(format!("{origin}/{token}"));
-    }
-    match keys.len() {
-        0 => Ok(None),
-        1 => Ok(keys.into_iter().next()),
-        n => Err(format!(
-            "one dispatch carries one wait, and this job parked on {n} steps"
-        )),
-    }
-}
-
-#[cfg(test)]
-mod parked_tests {
-    use super::parked_key;
-    use serde_json::json;
-
-    fn outcome(result: serde_json::Value) -> serde_json::Value {
-        json!({ "ops": [{ "op": 0, "result": result }] })
-    }
-
-    #[test]
-    fn a_finished_job_names_no_wait() {
-        let answer = outcome(json!({ "result": "done", "value": { "ok": true } }));
-        assert_eq!(parked_key(&answer).expect("no wait"), None);
-    }
-
-    #[test]
-    fn a_parked_job_names_the_run_and_the_token() {
-        let answer = outcome(json!({
-            "result": "done",
-            "value": { "parked": { "tokens": [7], "journal": "AA==", "origin": "skill:37/9" } }
-        }));
-        assert_eq!(
-            parked_key(&answer).expect("one wait"),
-            Some("skill:37/9/7".to_string())
-        );
-    }
-
-    #[test]
-    fn two_waits_have_no_single_key() {
-        let answer = json!({
-            "ops": [
-                { "op": 0, "result": { "result": "done", "value": { "parked": { "token": 1 } } } },
-                { "op": 1, "result": { "result": "done", "value": { "parked": { "token": 2 } } } }
-            ]
-        });
-        let refused = parked_key(&answer).expect_err("two waits");
-        assert!(refused.contains("one dispatch carries one wait"), "{refused}");
-        assert!(refused.contains("2 steps"), "{refused}");
-    }
-}

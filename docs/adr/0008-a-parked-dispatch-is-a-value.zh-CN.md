@@ -1,42 +1,26 @@
-# 0008 — 被派发的 job 停下了，就以"停下"回来，而不是以错误回来
+# 0008 — 被派发的 job 停下了就以"停下"回来（否决：job 的 realm 没有门）
 
 > **Languages:** [English](0008-a-parked-dispatch-is-a-value.md) (primary) · [中文](0008-a-parked-dispatch-is-a-value.zh-CN.md)
 
-**Status:** Accepted (2026-12-07)。依赖 score ADR-0016（一次等待的 run 以 journal 出门）与 effector ADR-0007（载体的 `$park`），也正是 gravity ADR-0019 里"真节点上跑两趟"这句话一直在等的东西。
+**Status:** Rejected (2026-12-07，与接受同一天)。它立足的前提是假的：节点根本不能 dispatch。留着这份记录是为了说清"给节点一个等待"这条最顺手的路为什么关着，让下一次尝试从原因出发，而不是把它重走一遍。
 **Date:** 2026-12-07
 
-## Context
+## 曾决定什么，什么杀掉了它
 
-一个 `language = score` 的代码行，经 score 载体跑在节点上；节点注册的那张宿主表就是线上算子：`iterate.start/next/dispose`、`store`、`emit`、`call`、`dispatch`、`resource`。载体本来就会挂起：宿主函数答不出来时说 `{"$park": {"key": …}}`，桥把它变成 `Answer::Pending`，这次 run 以 `{"parked": {"tokens": […], "journal": …}}` 离开调用，再用 `{"resume": {"journal": …, "answers": …}}` 回来（`carrier/score.rs`、`tests/score_carrier.rs`）。
+决定是让 `dispatch` 可以答 `$park`，于是节点上"把活儿交给另一次 run"的程序可以挂起、并拿那次 run 的答案续跑。读起来很顺，但它是错的，原因在于节点到底是什么：
 
-节点上没有任何东西产出这个形状。`dispatch` 只答 `JobOutcome` 或一句错误，其余算子都是一问一答。于是一个"把活儿交给某个 realm、而 realm 里那次 run 停在一个人身上"的程序，今天只有一条路：节点报失败，一个真实存在的状态（一次挂起的 run 和它的 journal）在接缝处被丢掉。
+- **`ctx.dispatch` 在节点上被拒。** `Door::run` 为 job 铸一个**临时** realm（`crates/realm/src/dispatch.rs`，`create_ephemeral`），而直接在 realm set 上创建的 realm 没有门——只有引擎按**名字**打开的那些才有（`install_door`，`crates/engine/src/lib.rs:200-215`）。两个面都用原话说了：脚本面（`crates/realm/src/ctx.rs:253`）与线上臂（`crates/engine/src/host_wire.rs:144`）答的都是"this realm was minted for a job and cannot dispatch"。
+- **那个拒绝就是嵌套的界。** 节点的工作在深度一上跑；允许它 dispatch 就等于允许 job 无上限地再生 job，而这条界正是为了挡住这个。
+- 所以本决策要给 `crates/runtime/src/remote.rs`（所有线上算子共用的那个闭包）加的那条臂永远不会被走到：要走到它，节点得先有一个 `dispatch` 算子。
 
-诱人的省事做法——让整个 job 失败——错在一处很具体的地方：调用方分不清"这件事从未发生"和"这件事发生了、正在等"，而后者才是 skill 需要的那一种，因为人的答复续的是**同一个** run，不是新开一个。
+## 关于"挂起"今天真实的情况
 
-## Decision
-
-**`dispatch` 可以答 `$park`，而且这个"停下"要指名是谁在等。**
-
-这个状态本来就能完整穿过门，这也正是本决策小的原因：booth 把挂起的 run 当**值**交回来——`ctx.dispatch` 跑完 job 把 outcome 当 JSON 返回，门（aura 的 `HostOp::Dispatch` 臂）根本不知道"挂起"是什么。于是停下的状态就落在被派发的那一格 op 里，和别的答案并排：
-
-```json
-{ "result": "done", "value": { "parked": { "tokens": [7], "journal": "<base64>", "origin": "<the run's id>" } } }
-```
-
-- **`token`/`journal` 是内层 run 的**——score 自己的可携带形态，在程序停下的地方铸造，不是节点记住的事实。节点在两次调用之间不保留任何东西，这一点不变：journal 就是全部状态。
-- 节点的 `dispatch` 宿主函数回 `{"$park": {"key": "<origin>/<token>"}}`，于是**外层**程序在自己那一步挂起，拿到的是引擎的 token，外层的 journal 带着这次等待。一次 run 停在另一次 run 里面，两份 journal 各是各的。
-- **续跑由内向外。** 调用方先答内层那个 run（`dispatch` 的目标，用它自己的 journal 续），它给出的值就是外层那一步的值；到这里外层才续。所以外层续跑不需要知道内层的 journal——它需要的是内层 run 的值，而调用方在续任何东西之前已经拿到了。
-
-其余部分保持原规则：`store`、`emit`、`call`、`resource` 要么答、要么错。`dispatch` 是唯一可以等的算子，因为它是唯一一个答案属于另一次 run 的算子。
+- 宿主函数答 `{"$park": …}` 时，score 载体确实会挂起（`crates/runtime/src/carrier/score.rs:63-72`），挂起的 run 以 `{"parked": {tokens, journal}}` 出门、以 `{"resume": {journal, answers}}` 回来（`tests/score_carrier.rs:222`）。
+- 节点上没有任何算子产出这个形状，也不可能有：节点的表就是线上那张（`iterate.*`、`store`、`emit`、`call`、`dispatch`、`resource`），每一个要么答要么错，而 `dispatch` 按上面那条直接拒绝。
+- 于是"等待"属于 **booth**：gravity 的折叠宿主在一个 `request` 上停下这次 run，turn 挂起，页面作答，run 继续。这条路已经端到端见证过（`scripts/smoke-venue.sh` 的第三轮），不需要节点做任何事。
 
 ## Consequences
 
-- **一相的结果是按 op 论的，其中一格可能是一个等待。** 一相是**一个** job、N 个 op（`gravity crates/booth/src/job.rs`），而折叠早已解出每个激活的输入——所以收到"op *i* 是 parked、其余是 done"的调用方，要在跨 job 的这段时间里持有其余那些值，而 op *i* 还在等。这是本决策的代价，由调用方承担，不由节点承担：节点该答的都答了。
-- **链条是可见的。** 外层的挂起 run 在内层 run 被答之前不能续，而挂起值说清了那个 run 是谁（`origin`/`token`）——所以调用方永远不必猜一次答复属于哪一个等待。
-- **一次 dispatch 只有一个等待。** 派发的 job 和别的一样是 N 个 op，所以可能不止一格停下——而一个 `$park` 只指名一个 key。停下不止一步的 job 按**错误**答（`one dispatch carries one wait, and this job parked on N steps`），不是部分挂起：说不清一次答复属于哪个等待的调用方，只能自己发明这套对应关系，而目前没有任何调用方需要它。有需要了再放开。
-- **内层失败仍然是失败值**，不是等待：`dispatch` 照旧答 `{"ok": false, "reason": …}` 这样的错误，由折叠的边决定怎么办。只有"工作被挂起"才算 park。
-- **本决策不做的事：** 不让节点常驻，也不让 `call` 或 `store` 变成可以等。需要人的程序，人还是从 booth 自己的 `request` 进来；这条只做一件事——节点不再把它接到的等待毁掉。
-
-## Open
-
-- 见证：一个跑在真节点上的 score 程序，经 `dispatch` 停下并被驱动两趟。节点那条臂已经落地（`crates/runtime/src/remote.rs` 的 `parked_key`），还缺的是由内向外的续跑方（gravity）和驱动它的 smoke 腿。
+- **节点不等待。** "一个 job 一问一答"保持不变，等待落在上一层，也就是真正能问到人的那一层。
+- **ADR-0019 的"真节点上跑两趟"划掉，而不是推迟。** 它描述的是节点 run 内部的挂起，而这种挂起不存在，没有东西可见证。那个 ADR 还欠的是它能见证的那半——booth 那一半，现在已经有见证。
+- **如果哪天节点真的需要等待**，它缺的那扇门才是要先定的事——给 job 的 realm 装门是对嵌套界的改动，它该有自己的一份 ADR，而不是藏在某个宿主算子的返回形状里。
