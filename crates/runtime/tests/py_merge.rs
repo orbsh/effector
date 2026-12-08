@@ -19,7 +19,7 @@ def add(args):
 def interface_schema(args=None):
     return {"lifecycle": {"idle_ttl": "5m"}}
 "##;
-    let schema = introspect(src).unwrap();
+    let schema = introspect(src, None).unwrap();
     println!("MERGED: {schema}");
     assert_eq!(schema["receives"]["add_to_cart"]["key"], "user_id");
     assert_eq!(schema["lifecycle"]["idle_ttl"], "5m");

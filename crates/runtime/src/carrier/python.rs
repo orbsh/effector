@@ -47,6 +47,7 @@ pub use induction_protocol::schema::RESERVED_HOOKS;
 fn load_module<'py>(
     py: Python<'py>,
     source: &str,
+    venue: Option<&serde_json::Value>,
 ) -> PyResult<(Bound<'py, PyModule>, Bound<'py, PyList>, Py<PyList>)> {
     let module = PyModule::new(py, "operation")?;
     let registry = PyList::empty(py);
@@ -228,6 +229,25 @@ def ctx_iterate(booth_type, booth_key, handler, args=None):
         py.run(prelude.as_c_str(), Some(&globals), Some(&globals))?;
     }
 
+    // The venue's facts (ADR-0061 §3): the host supplies them with the session, and the
+    // booth-side SDK reads them at load — the namespace it must speak is one of them. Absent
+    // stays `None`; the SDK refuses rather than guessing a namespace the gateway would not
+    // match. Bound before the body runs because a decorator reads it at import.
+    {
+        let globals = module.dict();
+        match venue {
+            Some(facts) => {
+                globals.set_item("__venue_json", facts.to_string())?;
+                py.run(
+                    CString::new("venue = _aura_json.loads(__venue_json)")?.as_c_str(),
+                    Some(&globals),
+                    Some(&globals),
+                )?;
+            }
+            None => globals.set_item("venue", py.None())?,
+        }
+    }
+
     // Execute the module body with the module dict as globals so the
     // decorators resolve `on` (bound above, before the body runs).
     let globals = module.dict();
@@ -402,7 +422,8 @@ impl super::executor::Executor for PythonExecutor {
     fn load(&mut self, source: &str) -> anyhow::Result<()> {
         Python::attach(|py| -> anyhow::Result<()> {
             let (module, _registry, _hooks) =
-                load_module(py, source).map_err(|e| anyhow::anyhow!("python load: {e}"))?;
+                load_module(py, source, self.host.as_ref().and_then(|b| b.venue.as_ref()))
+                    .map_err(|e| anyhow::anyhow!("python load: {e}"))?;
             // Host functions bind once at load and stay for the executor's
             // whole life — same marshal contract as the old one-shot path.
             // ADR-0043: the host bridge is ONE module-level object `ctx`,
@@ -711,10 +732,10 @@ impl super::executor::Executor for PythonExecutor {
 /// aura. The module assembles it at import: the implicit (decorator-derived)
 /// half merges with the script's explicit partial declaration (which may
 /// add lifecycle etc.). Same call contract as steel/python/induction.
-pub fn introspect(source: &str) -> ExecResult {
+pub fn introspect(source: &str, venue: Option<&serde_json::Value>) -> ExecResult {
     Python::attach(|py| -> ExecResult {
         let (module, _registry, _hooks) =
-            load_module(py, source).map_err(|e| anyhow::anyhow!("python load: {e}"))?;
+            load_module(py, source, venue).map_err(|e| anyhow::anyhow!("python load: {e}"))?;
         let schema_fn = module.getattr("interface_schema").map_err(|e| {
             anyhow::anyhow!("python: no interface_schema (carrier assembles it) — {e}")
         })?;

@@ -41,7 +41,7 @@ class User:
 def add(args):
     return {}
 "##;
-    let schema = introspect(src).unwrap();
+    let schema = introspect(src, None).unwrap();
     let collections = schema["storage"]["collections"]["User"]["schema"].clone();
 
     assert_eq!(collections["key_len"], 12);
@@ -98,7 +98,7 @@ class User:
     bio_len: u16
     level: u32
 "##;
-    let schema = introspect(src).unwrap();
+    let schema = introspect(src, None).unwrap();
     let collection = &schema["storage"]["collections"]["User"];
     // Index slots: INDEX segment counter starting at 1, declaration order.
     assert_eq!(
@@ -125,7 +125,7 @@ class UserKey:
 class Counter:
     count: u64
 "##;
-    let schema = introspect(src).unwrap();
+    let schema = introspect(src, None).unwrap();
     let collections = &schema["storage"]["collections"]["Counter"]["schema"];
     assert_eq!(collections["key_len"], 8);
     assert_eq!(collections["hot_fields"][0]["name"], "count");
@@ -148,7 +148,7 @@ class Counter:
 def interface_schema(args=None):
     return {"lifecycle": {"idle_ttl": "5m"}}
 "##;
-    let schema = introspect(src).unwrap();
+    let schema = introspect(src, None).unwrap();
     assert_eq!(schema["lifecycle"]["idle_ttl"], "5m");
     assert!(schema["storage"]["collections"]["Counter"].is_object());
 }
@@ -170,5 +170,5 @@ class User:
     name: str
     level: u32
 "##;
-    assert!(introspect(src).is_err());
+    assert!(introspect(src, None).is_err());
 }

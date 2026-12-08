@@ -18,7 +18,7 @@ def add(args):
 def remove(args):
     return {"removed": True}
 "##;
-    let schema = introspect(src).unwrap();
+    let schema = introspect(src, None).unwrap();
     println!("SCHEMA: {schema}");
     assert_eq!(schema["receives"]["add_to_cart"]["key"], "user_id");
     assert!(schema["receives"]["remove_from_cart"].get("key").is_none());
@@ -34,7 +34,7 @@ def interface_schema(args=None):
 def add(args):
     return {}
 "##;
-    let schema = introspect(src).unwrap();
+    let schema = introspect(src, None).unwrap();
     println!("SCHEMA2: {schema}");
     assert_eq!(schema["lifecycle"]["idle_ttl"], "5m");
 }
@@ -51,7 +51,7 @@ def turn(args):
 def shell(args):
     return {}
 "##;
-    let schema = introspect(src).unwrap();
+    let schema = introspect(src, None).unwrap();
     println!("PY AUTH: {schema}");
     assert_eq!(schema["receives"]["ui:turn.submit"]["auth"], true);
     assert_eq!(schema["receives"]["ui:turn.submit"]["key"], "device");

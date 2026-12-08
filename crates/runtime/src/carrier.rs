@@ -166,6 +166,11 @@ pub struct HostBridge {
     /// the exact frame it always handled. A host that can hold bytes registers its fn here and
     /// the payload crosses the seam unchanged, with no text in between.
     pub emit_bytes: Option<HostFnBytes>,
+    /// The VENUE's facts (ADR-0061 §3), opaque to the engine: what the gateway declares about
+    /// itself, handed to the booth's session as the `venue` global so the booth-side SDK can
+    /// read the namespace it must speak. `None` = nothing declared, which the SDK treats as an
+    /// error rather than guessing; the engine never reads this field.
+    pub venue: Option<Value>,
 }
 
 pub struct ExecRequest<'a> {
@@ -207,24 +212,34 @@ pub fn execute(language: &str, _req: ExecRequest) -> anyhow::Result<Value> {
 /// Upload-time introspection, dispatched per language. Every carrier
 /// assembles/merges `interface_schema` behind this one call — the host
 /// never knows how each language collects its declarations.
-pub fn introspect(language: &str, source: &str) -> anyhow::Result<Value> {
-    introspect_encoded(language, source, induction_protocol::Encoding::Json)
+pub fn introspect(language: &str, source: &str, venue: Option<&Value>) -> anyhow::Result<Value> {
+    introspect_encoded(
+        language,
+        source,
+        induction_protocol::Encoding::Json,
+        venue,
+    )
 }
 
 /// The declared-encoding form (ADR-0037 §2): the process carriers spawn
 /// their throwaway executor in the DECLARED codec — a CBOR-declared induction
 /// booth's `interface_schema` frame round trip must ride CBOR too, or
 /// the child would not parse the request.
+///
+/// `venue` is the host's opaque deployment fact for this booth (ADR-0061 §3): a
+/// carrier whose SDK reads it at load must see it here too, because introspection
+/// loads the same module for the schema.
 pub fn introspect_encoded(
     language: &str,
     source: &str,
     encoding: induction_protocol::Encoding,
+    venue: Option<&Value>,
 ) -> anyhow::Result<Value> {
     match language {
         #[cfg(feature = "steel")]
         "steel" => steel::introspect(source),
         #[cfg(feature = "python")]
-        "python" => python::introspect(source),
+        "python" => python::introspect(source, venue),
         // Languages without collectors: the script hand-writes the whole
         // `interface_schema` — run it in a THROWAWAY resident executor
         // (load, call the schema function, drop). Same contract, no

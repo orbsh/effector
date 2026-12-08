@@ -96,6 +96,7 @@ fn a_ctx_call_is_answered_by_its_own_requests_bridge() {
             )]),
             storage: None,
             emit_bytes: None,
+            venue: None,
         };
         handles.push(std::thread::spawn(move || {
             executors

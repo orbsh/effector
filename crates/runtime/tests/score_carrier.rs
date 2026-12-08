@@ -22,6 +22,7 @@ fn bridge(functions: Vec<(&str, HostFn)>) -> HostBridge {
             .collect::<BTreeMap<_, _>>(),
         storage: None,
         emit_bytes: None,
+        venue: None,
     }
 }
 
