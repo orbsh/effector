@@ -22,6 +22,8 @@ _pages = {}
 _door = [False]
 _bindings = []
 _device: list = [None]
+_landings = {}
+_land_seq = [0]
 
 
 def _namespace():
@@ -53,6 +55,9 @@ def _mount_door():
         hit = _pages.get(where.get("path", "/"))
         if hit is None:
             return None
+        # A page turn ends the previous page's landings: they were bound to the controls THAT
+        # drawing made, and those controls are gone. State (signals) survives; landings do not.
+        _landings.clear()
         result = hit(where)
         frames = []
         if isinstance(result, dict):
@@ -235,6 +240,42 @@ def signal(value):
     return _ScreenSignal(value)
 
 
+def _mount_landings():
+    name = _namespace() + "land.*"
+
+    @on(name, key="device", transient=True)
+    def _landing_door(args):
+        envelope = args if isinstance(args, dict) else {}
+        dest = envelope.get("name")
+        if not isinstance(dest, str):
+            return None
+        prefix = _namespace()
+        if dest.startswith(prefix):
+            dest = dest[len(prefix):]
+        fn = _landings.get(dest)
+        if fn is None:
+            # A click from a page that is no longer drawn: the landing went with the turn.
+            return None
+        result = fn(envelope.get("data"))
+        _answer(result, envelope.get("device"))
+        return result
+
+    return _landing_door
+
+
+def land(fn):
+    """A closure this page draws: the control carrying its name answers here, on this screen.
+
+    Returns the BARE name — the page's node writes it as its `sink`, and the venue prefixes it on
+    the way up. The address is mounted with the page door (declaration is activation-time only);
+    a page turn drops every landing the previous drawing made.
+    """
+    _land_seq[0] += 1
+    name = f"land.{_land_seq[0]}"
+    _landings[name] = fn
+    return name
+
+
 def page(path):
     """Register the screen at `path`; the first one mounts this booth's address."""
     if not isinstance(path, str) or not path.startswith("/"):
@@ -245,6 +286,9 @@ def page(path):
         if not _door[0]:
             _door[0] = True
             _mount_door()
+            # The landing address is declared with the page door: `@on` is legal during activation
+            # only (ADR-0043 §3), and a landing is registered at draw time — too late for a route.
+            _mount_landings()
         return fn
 
     return declare

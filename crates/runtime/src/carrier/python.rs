@@ -330,6 +330,11 @@ def ctx_iterate(booth_type, booth_key, handler, args=None):
                 // auth=True)` declared a gate the host never saw.
                 let mut entry = serde_json::Map::new();
                 entry.insert("pattern".into(), Value::String(pair.0));
+                if !pair.1.is_empty() {
+                    // The address travels with the pattern too: `key="device"` on a wildcard is
+                    // what makes a landing one SCREEN's, not one booth's.
+                    entry.insert("key".into(), Value::String(pair.1));
+                }
                 if pair.2 {
                     entry.insert("auth".into(), Value::Bool(true));
                 }
