@@ -286,6 +286,17 @@ def _list_bind(sig, slot, view, ids):
         added = [(node, row_id) for node, row_id in nodes if row_id not in before]
         ops = [remove(slot, row_id) for row_id in gone]
         ops += [append(slot, node) for node, _row_id in added]
+        # The order after the wire's own ops: survivors in their old order, arrivals at the tail.
+        order = [row_id for row_id in before if row_id in now]
+        order += [row_id for row_id in now if row_id not in before]
+        for index, row_id in enumerate(now):
+            if order[index] == row_id:
+                continue
+            # A negative position counts inward from the head (-1 is the head), taken on the list
+            # with this row lifted out — placing it at `index` is `-(index + 1)`.
+            ops.append(move(slot, row_id, -(index + 1)))
+            order.remove(row_id)
+            order.insert(index, row_id)
         entry[3] = now
         if ops:
             _answer(ops, _device[0])
