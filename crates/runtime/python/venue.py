@@ -71,8 +71,9 @@ def _mount_door():
             frames.append(result)
         elif isinstance(result, list):
             frames.extend(result)
-        for (sig, slot, view) in _bindings:
-            frames.append(set(slot, view(sig.value)))
+        for (sig, slot, view, live) in _bindings:
+            if live:
+                frames.append(set(slot, view(sig.value)))
         _answer(frames, device)
         return result
 
@@ -230,14 +231,20 @@ class _ScreenSignal(_core_api["Signal"]):
         slot = _slot(slot, "at")
         drawn = [False]
 
+        # A live flag beside the binding: disposal (an island leaving the page) has to stop the
+        # redraw itself, not only forget the tuple — the effect is already subscribed.
+        entry = [self, slot, view, True]
+
         def redraw():
             value = self.value  # the read is the subscription; the first run only sets it up
             if not drawn[0]:
                 drawn[0] = True
                 return
+            if not entry[3]:
+                return
             _answer([set(slot, view(value))], _device[0])
 
-        _bindings.append((self, slot, view))
+        _bindings.append(entry)
         _core_api["effect"](redraw)
         return self
 

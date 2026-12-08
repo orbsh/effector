@@ -64,9 +64,10 @@ class IslandScope:
         the binding between a signal and a slot, and that is what this drops.
         """
         prefix = self.name
-        _bindings[:] = [
-            b for b in _bindings if not (b[1] == prefix or b[1].startswith(prefix + "."))
-        ]
+        for entry in list(_bindings):
+            if entry[1] == prefix or entry[1].startswith(prefix + "."):
+                entry[3] = False
+                _bindings.remove(entry)
 
     def __repr__(self):
         return f"IslandScope({self.name!r})"
