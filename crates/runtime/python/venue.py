@@ -78,9 +78,13 @@ def _mount_door():
         for entry in _fields:
             entry[3] = False
         _fields.clear()
-        # Same rule for lists: the rows signal of the PREVIOUS drawing is not the new one's.
+        # Same rule for lists, and it costs a retraction: the previous drawing's rows belong to a
+        # slot nothing reads any more, so they are taken out rather than left in the renderer's
+        # table. Their ids are what `remove` names — the drawing knows exactly what it put there.
+        retired = []
         for entry in _lists:
             entry[4] = False
+            retired.extend(remove(entry[1], row_id) for row_id in entry[3])
         _lists.clear()
         result = hit(where)
         frames = []
@@ -92,7 +96,7 @@ def _mount_door():
             if live:
                 frames.append(set(slot, view(sig.value)))
         fill = _bind_drawing(frames)
-        _answer(fill + frames, device)
+        _answer(retired + fill + frames, device)
         return result
 
     return _location_door
