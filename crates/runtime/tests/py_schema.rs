@@ -75,11 +75,15 @@ def add(args):
             { "name": "name", "ty": "Str", "width": 0, "offset": 0, "tag": 2, "default": null, "expect_len": null },
         ])
     );
-    // Fixed slot map (ADR-0016).
+    // Fixed slot map: the header, the two vocab pairs, then one base per declared segment — index
+    // 0x4001, reduce 0x5001, lead 0x6001 (okm ADR-0051; the junction segment was retired there, and
+    // only an old schema read back from disk still carries `junction_base`).
     assert_eq!(
         collections["slots"],
         json!({ "primary": 0, "dynamic": 1, "field_vocab_id": 2, "field_vocab_name": 3,
-                "declared_index_base": 4097, "declared_reduce_base": 8193, "junction_base": 12288 })
+                "predicate_vocab_id": 4, "predicate_vocab_name": 5,
+                "declared_index_base": 16385, "declared_reduce_base": 20481,
+                "declared_lead_base": 24577 })
     );
 }
 
@@ -104,12 +108,12 @@ class User:
 "##;
     let schema = introspect(src, None).unwrap();
     let collection = &schema["storage"]["collections"]["User"];
-    // Index slots: INDEX segment counter starting at 1, declaration order.
+    // Index slots: the index segment's counter, in declaration order, from its base.
     assert_eq!(
         collection["indexes"],
         json!([
-            { "name": "by_org", "slot": 4097, "fields": ["org_id", "created_at"], "includes": ["bio_len"], "kind": "plain" },
-            { "name": "by_level", "slot": 4098, "fields": ["level"], "includes": [], "kind": "plain" },
+            { "name": "by_org", "slot": 16385, "fields": ["org_id", "created_at"], "includes": ["bio_len"], "kind": "plain" },
+            { "name": "by_level", "slot": 16386, "fields": ["level"], "includes": [], "kind": "plain" },
         ])
     );
 }
