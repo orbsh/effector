@@ -105,26 +105,15 @@ decision, and it is scoped to the hops — the store keeps its own answer.
   test files that do not compile without the `python` feature (now gated with `#![cfg(feature = "python")]`),
   `expect_used` inside test modules (narrowed per module, with the reason written down), an unused
   `venue` parameter that only the python arm reads, and a no-op `str::replace` in a `job.rs` test.
-- **Why not postcard for the STATIC envelopes (measured, same day).** postcard is the obvious
-  smaller thing for a fixed struct, and it is roughly half of CBOR on our envelopes — measured on
-  the real types, decoding a representative JSON document and re-serializing it (a throwaway crate
-  in scratch, not in the repo):
-
-  | frame | json | cbor | postcard |
-  |---|---|---|---|
-  | `ToolCall` (ids, language, code ref, small payload) | 364 B | 306 B | 192 B (−47% vs json) |
-  | `Job` (1 op) | 538 B | 424 B | 217 B (−60% vs json) |
-
-  It is still not worth taking. 170 B per frame is nothing beside the payload those frames carry,
-  and postcard is not self-describing: with no field names, a reordered or removed field does not
-  fail — it decodes as something else. These envelopes change weekly; CBOR's tags and map keys make
-  a skew visible, and the same value type is already the payload's currency, so one encoder serves
-  both halves. A postcard win belongs to a hot, frozen, high-volume shape, and no such shape exists
-  yet. (The asymmetric version of this — postcard for the static half, CBOR bytes for the dynamic
-  half, as two layers — costs a second codec and a version rule that buys 170 B. Not now.)
-- **Not yet:** `Handler`, `HostFn`, `aura_booth::Handler` and the two built-in carriers (`steel`,
-  `score`) still convert through `serde_json::Value` internally, and a transient delivery spells the
-  payload for the handler it calls. Those edges are named in the code beside each conversion.
+- **Where a `Value` legitimately remains (decided, not deferred).** `HostFn`, `Handler`
+  (`aura_booth`) and the built-in carriers' internals still take `serde_json::Value`, and four
+  conversions spell a payload for them (aura's `ctx.rs:275`, `dispatch.rs:1202`, `events.rs:470`,
+  `host_wire.rs:165`). Converting those edges would RELOCATE the spelling, not delete it: on the
+  other side sits a python dict, a steel value, or a Rust booth's serde struct, and each needs the
+  same conversion one frame later. The rule this record lands on is the one underneath: the plane's
+  currency is `Payload`; a `Value` exists only where the CONSUMER's language is `serde_json`, and
+  every such edge names its conversion in a comment. A booth that wants the bytes asks for them by
+  changing `Handler` — that is the signal to move it, and no booth has asked.
 
 ## The rule, by seam (2026-12-07)
 
@@ -142,7 +131,11 @@ fixed-shape host ops (two `Emit`, one `Invoke` with ids, a handler name, a mode,
 deadline) cost **404 B as JSON, 340 B as CBOR, 180 B as postcard** — postcard is 53% of CBOR and 45%
 of JSON. A dynamic payload (a run's document) costs **129 B as JSON, 100 B as CBOR**, and postcard
 cannot carry it at all without inventing a schema, which is the same schema it is trying to avoid
-sending. 4096 B of bytes cost **4099 B as CBOR, 5476 B as JSON** (+34% for base64).
+sending. The same measurement on the REAL envelopes (decode a representative
+document into the production types, re-serialize): a `ToolCall` is 306 B as CBOR and 192 B as
+postcard; a one-op `Job` is 424 B and 217 B — the ~55–60% ratio holds, so postcard stays an
+**allowed, not adopted** option: no envelope is hot enough to pay for the version byte and the
+shape-freeze rule it requires, and one codec serving both halves is what keeps a skew visible. 4096 B of bytes cost **4099 B as CBOR, 5476 B as JSON** (+34% for base64).
 
 What postcard costs: it is **not self-describing**, so a shape change on one end is a decode failure
 or, worse, a silent misread. Taking it therefore requires two things this record states rather than
