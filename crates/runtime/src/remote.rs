@@ -414,7 +414,10 @@ async fn execute_call_inner(
     let executors = executors.clone();
     let language = call.language.clone();
     let entry = call.entry.clone();
-    let args = call.args.clone();
+    // ADR-0009: the envelope carries a CBOR value; the carrier edge spells it once, here, and a
+    // payload the carrier's JSON guest cannot read (a byte string, a non-text key) is refused
+    // by name rather than converted lossily.
+    let args = call.args.to_json()?;
     let kind = call.kind;
     let stream_id = call.stream.clone().unwrap_or_default();
     // Copy the declared codec out — `call` is a reference and cannot
@@ -652,8 +655,10 @@ fn build_host_bridge(
                     HostOpArm::Emit => HostOp::Emit {
                         // ctx.emit over the wire: the script passed
                         // {event, data}; the control plane resolves routes.
+                        // ADR-0009: the payload is a CBOR value, so a byte string the
+                        // carrier lifted (`emit_bytes` below) reaches the plane as bytes.
                         event: gs_s("event"),
-                        data: gs("data"),
+                        data: effector_protocol::Payload::from_json(&gs("data")),
                     },
                     HostOpArm::Dispatch => HostOp::Dispatch {
                         // The script passed the job envelope; carried whole, because
@@ -717,6 +722,52 @@ fn build_host_bridge(
             });
             bridge.functions.insert(name.to_string(), f);
         }
+    }
+    // `ctx.emit` for a payload that arrived as OPAQUE BYTES: the twin of the `emit` entry above.
+    // A carrier that can hand the bytes over unchanged uses this; a carrier that cannot takes the
+    // `$cbor` fallback and the plane sees the base64 frame it always saw. ADR-0009 — bytes cross
+    // as bytes, and the spelling happens only at an edge that asks for it.
+    {
+        let tx = tx.clone();
+        let pending = pending.clone();
+        let call_id = call_id.clone();
+        bridge.emit_bytes = Some(Arc::new(
+            move |event: &str, data: &serde_json::Value, bytes: &induction_protocol::FrameBytes| {
+                let mut payload = effector_protocol::Payload::from_json(data);
+                if !payload.place_bytes(&bytes.path, bytes.bytes.clone()) {
+                    anyhow::bail!(
+                        "the emitted frame's bytes are not at {:?} (event `{event}`)",
+                        bytes.path
+                    );
+                }
+                let (op_tx, op_rx) = tokio::sync::oneshot::channel();
+                let host_call_id = format!(
+                    "host-{}-{}",
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)?
+                        .as_nanos(),
+                    std::process::id()
+                );
+                pending
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .insert(host_call_id.clone(), op_tx);
+                tx.send(Frame::Host(HostFrame::Call(HostCall {
+                    host_call_id: host_call_id.clone(),
+                    call_id: call_id.clone(),
+                    op: HostOp::Emit {
+                        event: event.to_string(),
+                        data: payload,
+                    },
+                })))
+                .map_err(|_| anyhow::anyhow!("connection closed"))?;
+                match op_rx.blocking_recv() {
+                    Ok(Ok(v)) => Ok(v),
+                    Ok(Err(e)) => Err(anyhow::anyhow!("{e}")),
+                    Err(_) => Err(anyhow::anyhow!("host call dropped")),
+                }
+            },
+        ));
     }
     // Durable data, asked for at RUN time (`ctx.resource`). This is the only way a declaration
     // reaches a node: a booth's need is not knowable before it runs, so nothing rides the call.
@@ -1196,7 +1247,7 @@ mod tests {
             entry: "run".into(),
             language: "induction".into(),
             encoding: induction_protocol::Encoding::Json,
-            args: serde_json::json!({}),
+            args: effector_protocol::Payload::from_json(&serde_json::json!({})),
             code: effector_protocol::CodeRef {
                 url: String::new(),
                 sha256: String::new(),

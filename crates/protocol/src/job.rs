@@ -220,7 +220,7 @@ mod tests {
             entry: "execute".to_string(),
             language: "python".to_string(),
             encoding: induction_protocol::Encoding::Json,
-            args: serde_json::json!({ "a": 1 }),
+            args: crate::Payload::from_json(&serde_json::json!({ "a": 1 })),
             code: CodeRef {
                 url: "https://cdn.example/abc".to_string(),
                 sha256: "ab".repeat(32),

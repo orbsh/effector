@@ -83,7 +83,7 @@ async fn fake_control_plane(listener: TcpListener, code: CodeRef) {
         entry: "counter".into(),
         language: "steel".into(),
         encoding: induction_protocol::Encoding::Json,
-        args: serde_json::json!({"n": 3}),
+        args: effector_protocol::Payload::from_json(&serde_json::json!({"n": 3})),
         code: code.clone(),
     };
     sink.send(Message::Text(
@@ -219,7 +219,7 @@ async fn code_ref_fetch_verify_cache_and_mismatch_rejection() {
             entry: "triple".into(),
             language: "steel".into(),
             encoding: induction_protocol::Encoding::Json,
-            args: serde_json::json!({"n": 5}),
+            args: effector_protocol::Payload::from_json(&serde_json::json!({"n": 5})),
             code: CodeRef {
                 url: format!("http://127.0.0.1:{http_port}/code"),
                 sha256: sha.clone(),
@@ -254,7 +254,7 @@ async fn code_ref_fetch_verify_cache_and_mismatch_rejection() {
             entry: "triple".into(),
             language: "steel".into(),
             encoding: induction_protocol::Encoding::Json,
-            args: serde_json::json!({"n": 2}),
+            args: effector_protocol::Payload::from_json(&serde_json::json!({"n": 2})),
             code: CodeRef {
                 url: format!("http://127.0.0.1:{http_port}/code"),
                 sha256: sha.clone(),
@@ -292,7 +292,7 @@ async fn code_ref_fetch_verify_cache_and_mismatch_rejection() {
             entry: "triple".into(),
             language: "steel".into(),
             encoding: induction_protocol::Encoding::Json,
-            args: serde_json::json!({"n": 5}),
+            args: effector_protocol::Payload::from_json(&serde_json::json!({"n": 5})),
             code: CodeRef {
                 url: format!("http://127.0.0.1:{http_port}/code"),
                 sha256: "deadbeef".into(),

@@ -20,7 +20,7 @@ fn roundtrip_call_carries_a_code_reference() {
         entry: "read_file".into(),
         language: "induction".into(),
         encoding: Encoding::Json,
-        args: serde_json::json!({ "path": "~/notes.md" }),
+        args: effector_protocol::Payload::from_json(&serde_json::json!({ "path": "~/notes.md" })),
         code: CodeRef {
             url: "http://code.local/ab12".into(),
             sha256: "ab12".into(),
