@@ -25,6 +25,8 @@ _bindings = []
 _device: list = [None]
 _landings = {}
 _land_seq = [0]
+_page_path: list = [None]
+_island_scopes: list = []
 
 
 def _namespace():
@@ -56,9 +58,13 @@ def _mount_door():
         hit = _pages.get(where.get("path", "/"))
         if hit is None:
             return None
-        # A page turn ends the previous page's landings: they were bound to the controls THAT
-        # drawing made, and those controls are gone. State (signals) survives; landings do not.
+        # A page turn ends the previous drawing's landings and islands: they belonged to the
+        # controls THAT turn made, and those controls are gone. A booth-level signal survives
+        # (it is the session's, not a control's); an island instance does not.
         _landings.clear()
+        for scope in _island_scopes:
+            scope.dispose()
+        _island_scopes.clear()
         result = hit(where)
         frames = []
         if isinstance(result, dict):
@@ -290,7 +296,17 @@ def page(path, auth=False):
         raise ValueError(f"page: {path} is already drawn by this booth")
 
     def declare(fn):
-        _pages[path] = fn
+        def declared(where):
+            # The page's own identity, wherever it is called from: an island's prefix is derived
+            # from the path, so the path cannot depend on the door being the caller.
+            prior = _page_path[0]
+            _page_path[0] = path
+            try:
+                return fn(where)
+            finally:
+                _page_path[0] = prior
+
+        _pages[path] = declared
         __claims.append({"path": path, "auth": bool(auth)})
         if not _door[0]:
             _door[0] = True
@@ -298,6 +314,6 @@ def page(path, auth=False):
             # The landing address is declared with the page door: `@on` is legal during activation
             # only (ADR-0043 §3), and a landing is registered at draw time — too late for a route.
             _mount_landings()
-        return fn
+        return declared
 
     return declare

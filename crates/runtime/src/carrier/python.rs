@@ -272,6 +272,18 @@ def ctx_iterate(booth_type, booth_key, handler, args=None):
         .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("venue prelude: {e}")))?;
     }
 
+    // Islands (ADR-0059 §4): the per-instance scope a page mounts — the slot prefix is derived
+    // from the page path and the key, so two instances cannot share a slot by accident.
+    {
+        let globals = module.dict();
+        py.run(
+            CString::new(include_str!("../../python/islands.py"))?.as_c_str(),
+            Some(&globals),
+            Some(&globals),
+        )
+        .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("islands prelude: {e}")))?;
+    }
+
     // The node vocabulary (ADR-0061 §4): the renderer's own node shapes as builders, so a page
     // writes `text("hi")` and not the wire dict. It knows no name; `sink=` reaches `land` at call
     // time, when a page is being drawn.
