@@ -35,6 +35,9 @@ _fields: list = []
 # `append`/`remove` — the id is the row's own, so the renderer reuses the node it already has.
 _lists: list = []
 _list_seq: list = [0]
+# The data slots this drawing wrote with `set` (a page's own ops and its bindings): a slot is a
+# place on a screen, so it is dropped with the screen.
+_slots: list = []
 
 
 def _namespace():
@@ -66,26 +69,31 @@ def _mount_door():
         hit = _pages.get(where.get("path", "/"))
         if hit is None:
             return None
-        # A page turn ends the previous drawing's landings and islands: they belonged to the
-        # controls THAT turn made, and those controls are gone. A booth-level signal survives
-        # (it is the session's, not a control's); an island instance does not.
+        # A page turn ends the previous DRAWING: its landings, its islands, its bindings, and the
+        # slots it wrote. A booth-level signal survives (it is the session's); the binding that put
+        # it on a screen does not — the new drawing makes its own.
+        retired = []
         _landings.clear()
         for scope in _island_scopes:
             scope.dispose()
         _island_scopes.clear()
+        for entry in _bindings:
+            entry[3] = False
+            retired.append(drop(entry[1], "data"))
+        _bindings.clear()
         # The drawn tree's field bindings belonged to THAT drawing: the next one re-reads its own
         # signals, and a stale subscription would patch a path the new tree may not have.
         for entry in _fields:
             entry[3] = False
         _fields.clear()
-        # Same rule for lists, and it costs a retraction: the previous drawing's rows belong to a
-        # slot nothing reads any more, so they are taken out rather than left in the renderer's
-        # table. Their ids are what `remove` names — the drawing knows exactly what it put there.
-        retired = []
+        # Same rule for lists: the rows went with the tree, and the NAME leaves the table with it.
         for entry in _lists:
             entry[4] = False
             retired.append(drop(entry[1], "list"))
         _lists.clear()
+        # Every data slot the drawing wrote with `set`, the page's own ops included.
+        retired.extend(drop(slot, "data") for slot in _slots)
+        _slots.clear()
         result = hit(where)
         frames = []
         if isinstance(result, dict):
@@ -96,6 +104,7 @@ def _mount_door():
             if live:
                 frames.append(set(slot, view(sig.value)))
         fill = _bind_drawing(frames)
+        _slots.extend(op["slot"] for op in frames if op.get("action") == "set")
         _answer(retired + fill + frames, device)
         return result
 
