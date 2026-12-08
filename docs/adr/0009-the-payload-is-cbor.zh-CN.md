@@ -38,6 +38,8 @@ JSON 在的是**帧与帧之间的一切**。一个以 CBOR 到达的 payload �
 - **job 的 op 入参是第一个采用者。** `ToolCall.args` 现在是 `Payload`；节点在载体边上拼一次（`crates/runtime/src/remote.rs`），拒绝走的是坏 op 本来就走的那条 `anyhow` 路。见证是 `payload::tests::a_relayed_payload_keeps_its_bytes`——编码、解码、再编码之后字节逐字相同，而它的 JSON 拼写更大（测试里那段文本 payload 是 525 B → 533 B；4568 → 6168 这一对仍然是本记录所关闭的那个接缝的公开测量，它的主要成因是字节串，而字节串现在根本拼不出来）。
 - **面（plane）的 emit 路改收 payload（同日）。** `Realm::emit` 接受 `impl Into<Payload>`（在进程内的 booth 传 JSON 照旧可用，在调用点转换一次），MQ 行由 `Payload` 写出（`mq::append`），字节串落成 `Variant::Bytes` 而不是 base64——存储现在真的见到字节。`HostOp::Emit.data` 是 `Payload`，节点注册了 `emit_bytes`：能交出帧字节的载体就交，`Payload::place_bytes` 把字节放回原处；交不出的载体走 `$cbor` 拼写，那是"这条边拿不了字节"时的显示决定。
 - **缺省编码改成 CBOR。** `ToolCall.encoding` 仍然逐调用声明，`json` 照章办事，但**缺省**是 CBOR——JSON 帧根本装不下字节串，而"内部动态 payload 用 CBOR"必须是缺省，否则字节这条路在实践里不可达。
+- **落盘处有了见证（同日，aura 侧）：** "保序"这种话容易说也容易丢，所以在它结束的地方量——`mq_okm::a_byte_payload_is_stored_as_bytes` 写一条 payload，其中 `blob` 不是合法 UTF-8，然后用**存储的门**（`mq::row_layout`，okm 自己的词汇）而不是显示的门读回来：是 `Variant::Bytes`，不是 base64 文本、也不是数字数组。同一个测试再用读者那扇门读一遍，断言拼写只出现在那里。
+- **门重新绿了：** `cargo test --workspace` 与 `cargo clippy --workspace --all-targets -- -D warnings` 都过。这两个门此前红着，原因与本 ADR 无关——五个只在 `python` feature 下才成立的测试文件（现用 `#![cfg(feature = "python")]` 收口）、测试模块里的 `expect_used`（按模块收窄并写明理由）、一个只有 python 臂才读的 `venue` 参数、以及 `job.rs` 测试里一次自我替换的 `str::replace`。
 - **还没做：** `Handler`、`HostFn`、`aura_booth::Handler` 与两个内建载体（`steel`、`score`）内部仍经 `serde_json::Value`；瞬态投递会为它调用的 handler 拼一次 payload。这些边在代码里每处转换旁边都点名了。
 
 ## 规则，按接缝分（2026-12-07）

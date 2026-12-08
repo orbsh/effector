@@ -1,3 +1,7 @@
+// The subject is the python carrier: without the feature it does not exist, and a workspace-wide
+// `cargo test` (default features = steel) must not fail to COMPILE because of it.
+#![cfg(feature = "python")]
+
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,

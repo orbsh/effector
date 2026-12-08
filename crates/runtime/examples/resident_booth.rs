@@ -46,9 +46,9 @@ fn guest() -> Guest {
 }
 
 fn main() -> anyhow::Result<()> {
-    let path = std::env::args()
-        .nth(1)
-        .expect("usage: resident_booth <socket path>");
+    let Some(path) = std::env::args().nth(1) else {
+        anyhow::bail!("usage: resident_booth <socket path>");
+    };
     let _ = std::fs::remove_file(&path);
     let listener = std::os::unix::net::UnixListener::bind(&path)?;
     // The test waits for the socket to exist rather than for a line on stdout: the file IS the

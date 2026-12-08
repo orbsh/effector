@@ -1,3 +1,7 @@
+// The subject is the python carrier: without the feature it does not exist, and a workspace-wide
+// `cargo test` (default features = steel) must not fail to COMPILE because of it.
+#![cfg(feature = "python")]
+
 //! ADR-0061 §2: a booth names its screens with bare paths; the adapter turns the venue's
 //! declared namespace into the one receive every location is routed by.
 

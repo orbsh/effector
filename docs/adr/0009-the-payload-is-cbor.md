@@ -94,6 +94,17 @@ decision, and it is scoped to the hops — the store keeps its own answer.
   obeyed, but an ABSENT declaration means CBOR — a JSON frame cannot carry a byte string at all, and
   "internal dynamic payloads are CBOR" has to be the default or the byte path is unreachable in
   practice.
+- **Witnessed at rest (same day, aura's side):** ordering is cheap to claim and easy to lose, so
+  the claim that survived the seam is measured where it ends — `mq_okm::a_byte_payload_is_stored_as_bytes`
+  appends a payload whose `blob` is not valid UTF-8 and reads the row back through the STORE's door
+  (`mq::row_layout`, okm's own vocabulary) rather than the display door: it is `Variant::Bytes`, not
+  base64 text and not an array of numbers. The same test then reads the row as a reader does and
+  asserts the spelling appears only there.
+- **The gates are green again:** `cargo test --workspace` and `cargo clippy --workspace --all-targets
+  -- -D warnings` both pass. They had been red for reasons unrelated to this ADR — five python-only
+  test files that do not compile without the `python` feature (now gated with `#![cfg(feature = "python")]`),
+  `expect_used` inside test modules (narrowed per module, with the reason written down), an unused
+  `venue` parameter that only the python arm reads, and a no-op `str::replace` in a `job.rs` test.
 - **Not yet:** `Handler`, `HostFn`, `aura_booth::Handler` and the two built-in carriers (`steel`,
   `score`) still convert through `serde_json::Value` internally, and a transient delivery spells the
   payload for the handler it calls. Those edges are named in the code beside each conversion.

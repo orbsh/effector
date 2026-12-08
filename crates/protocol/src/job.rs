@@ -207,6 +207,10 @@ pub enum Mode {
 
 #[cfg(test)]
 mod tests {
+    // A test asserts by panicking with a message; the workspace's `expect_used = "deny"` is about
+    // product code, where a panic is a lost call. Narrowed to this module on purpose.
+    #![allow(clippy::expect_used, clippy::unwrap_used)]
+
     use super::*;
     use crate::CodeRef;
 
@@ -377,8 +381,9 @@ mod tests {
         );
         // The other direction matters more: a frame minted before this field existed must still
         // decode, which is what `#[serde(default)]` buys and why the field is additive.
-        let older = text.replace("\"placement\":\"any\"", "\"placement\":\"any\"");
-        let back: Job = serde_json::from_str(&older).expect("an older frame decodes");
+        // Nothing to strip: an empty list is skipped, so `text` already IS the older shape —
+        // which is exactly the property the assertion above witnessed.
+        let back: Job = serde_json::from_str(&text).expect("an older frame decodes");
         assert!(back.attachments.is_empty());
     }
 

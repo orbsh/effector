@@ -229,6 +229,9 @@ pub fn introspect(language: &str, source: &str, venue: Option<&Value>) -> anyhow
 /// `venue` is the host's opaque deployment fact for this booth (ADR-0061 §3): a
 /// carrier whose SDK reads it at load must see it here too, because introspection
 /// loads the same module for the schema.
+// `venue` is consumed by the python arm alone: without that feature the parameter has no reader,
+// and the workspace turns an unused variable into an error.
+#[cfg_attr(not(feature = "python"), allow(unused_variables))]
 pub fn introspect_encoded(
     language: &str,
     source: &str,

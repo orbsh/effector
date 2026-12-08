@@ -2,6 +2,9 @@
 //! the booth-side SDK builds the names it must speak from them — and introspection loads the
 //! same module, so the same fact must be there too. Absent is `None`, never a guessed default.
 
+// The subject is the python carrier: without the feature it does not exist, and a workspace-wide
+// `cargo test` (default features = steel) must not fail to COMPILE because of it.
+#![cfg(feature = "python")]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use effector_runtime::carrier::python::introspect;
