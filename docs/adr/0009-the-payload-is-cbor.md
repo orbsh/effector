@@ -105,6 +105,23 @@ decision, and it is scoped to the hops — the store keeps its own answer.
   test files that do not compile without the `python` feature (now gated with `#![cfg(feature = "python")]`),
   `expect_used` inside test modules (narrowed per module, with the reason written down), an unused
   `venue` parameter that only the python arm reads, and a no-op `str::replace` in a `job.rs` test.
+- **Why not postcard for the STATIC envelopes (measured, same day).** postcard is the obvious
+  smaller thing for a fixed struct, and it is roughly half of CBOR on our envelopes — measured on
+  the real types, decoding a representative JSON document and re-serializing it (a throwaway crate
+  in scratch, not in the repo):
+
+  | frame | json | cbor | postcard |
+  |---|---|---|---|
+  | `ToolCall` (ids, language, code ref, small payload) | 364 B | 306 B | 192 B (−47% vs json) |
+  | `Job` (1 op) | 538 B | 424 B | 217 B (−60% vs json) |
+
+  It is still not worth taking. 170 B per frame is nothing beside the payload those frames carry,
+  and postcard is not self-describing: with no field names, a reordered or removed field does not
+  fail — it decodes as something else. These envelopes change weekly; CBOR's tags and map keys make
+  a skew visible, and the same value type is already the payload's currency, so one encoder serves
+  both halves. A postcard win belongs to a hot, frozen, high-volume shape, and no such shape exists
+  yet. (The asymmetric version of this — postcard for the static half, CBOR bytes for the dynamic
+  half, as two layers — costs a second codec and a version rule that buys 170 B. Not now.)
 - **Not yet:** `Handler`, `HostFn`, `aura_booth::Handler` and the two built-in carriers (`steel`,
   `score`) still convert through `serde_json::Value` internally, and a transient delivery spells the
   payload for the handler it calls. Those edges are named in the code beside each conversion.

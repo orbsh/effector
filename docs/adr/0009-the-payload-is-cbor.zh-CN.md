@@ -40,6 +40,14 @@ JSON 在的是**帧与帧之间的一切**。一个以 CBOR 到达的 payload �
 - **缺省编码改成 CBOR。** `ToolCall.encoding` 仍然逐调用声明，`json` 照章办事，但**缺省**是 CBOR——JSON 帧根本装不下字节串，而"内部动态 payload 用 CBOR"必须是缺省，否则字节这条路在实践里不可达。
 - **落盘处有了见证（同日，aura 侧）：** "保序"这种话容易说也容易丢，所以在它结束的地方量——`mq_okm::a_byte_payload_is_stored_as_bytes` 写一条 payload，其中 `blob` 不是合法 UTF-8，然后用**存储的门**（`mq::row_layout`，okm 自己的词汇）而不是显示的门读回来：是 `Variant::Bytes`，不是 base64 文本、也不是数字数组。同一个测试再用读者那扇门读一遍，断言拼写只出现在那里。
 - **门重新绿了：** `cargo test --workspace` 与 `cargo clippy --workspace --all-targets -- -D warnings` 都过。这两个门此前红着，原因与本 ADR 无关——五个只在 `python` feature 下才成立的测试文件（现用 `#![cfg(feature = "python")]` 收口）、测试模块里的 `expect_used`（按模块收窄并写明理由）、一个只有 python 臂才读的 `venue` 参数、以及 `job.rs` 测试里一次自我替换的 `str::replace`。
+- **静态信封为什么不用 postcard（同日实测）。** 对固定结构来说 postcard 显然是更小的那个，在我们的信封上大约是 CBOR 的一半——用**真类型**量的：解一份有代表性的 JSON 文档得到值，再用三种编码重序列化（临时 crate 在 scratch 里，没进仓库）：
+
+  | 信封 | json | cbor | postcard |
+  |---|---|---|---|
+  | `ToolCall`（id、语言、code 引用、小 payload） | 364 B | 306 B | 192 B（比 json −47%） |
+  | `Job`（单 op） | 538 B | 424 B | 217 B（比 json −60%） |
+
+  仍然不值得。每帧省 170 B，相对它承载的 payload 可以忽略；而 postcard 不自描述——没有字段名，字段顺序一变或删掉一个，解码不会失败，只会解成别的东西。这些信封每周都在变，CBOR 的 tag 和 map key 让错位看得见，而且它与 payload 是同一个值类型，一个编码器服务两半。postcard 的收益属于"高频、冻结、高量"的形状，目前没有任何一条。至于"静态半用 postcard、动态半用 CBOR 字节"这种分层——多一个编解码器加一条版本规则，换 170 B，不划算。
 - **还没做：** `Handler`、`HostFn`、`aura_booth::Handler` 与两个内建载体（`steel`、`score`）内部仍经 `serde_json::Value`；瞬态投递会为它调用的 handler 拼一次 payload。这些边在代码里每处转换旁边都点名了。
 
 ## 规则，按接缝分（2026-12-07）
