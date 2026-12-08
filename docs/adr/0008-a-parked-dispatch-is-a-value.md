@@ -17,10 +17,13 @@ The tempting shortcut — make the whole job fail — is wrong in a specific way
 
 **`dispatch` may answer `$park`, and the parked answer names the run that is waiting.**
 
-An op whose work suspended answers, in its own slot of the round's outcome:
+The state already crosses the door intact, and that is what makes this small: a booth hands a
+suspended run back as a VALUE — `ctx.dispatch` runs the job and returns the outcome as JSON, and
+the door (`aura`'s `HostOp::Dispatch` arm) has no idea what parking is. So the parked state
+arrives in the dispatched op's own slot, beside every other answer:
 
 ```json
-{ "result": "parked", "token": 7, "journal": "<base64>", "origin": "<the run's id>" }
+{ "result": "done", "value": { "parked": { "tokens": [7], "journal": "<base64>", "origin": "<the run's id>" } } }
 ```
 
 - **`token`/`journal` are the INNER run's** — score's own portable form, minted where the program parked, not a fact the node keeps. The node holds nothing between calls, and that is unchanged: the journal is the whole state.
@@ -43,4 +46,4 @@ Everything else keeps the rule it had: `store`, `emit`, `call` and `resource` an
 
 ## Open
 
-- The door's side (`HostOp::Dispatch` → the realm) must relay a parked `JobOutcome` instead of collapsing it, and say so in its own terms. Until it does, the node's arm has no producer to read.
+- The witness: a score program on a real node that parks through `dispatch` and is driven twice. The node's arm is in (`crates/runtime/src/remote.rs`, `parked_key`), and what it still needs is a caller that resumes inside out (gravity) plus the smoke leg that drives it.

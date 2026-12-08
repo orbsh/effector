@@ -17,10 +17,10 @@
 
 **`dispatch` 可以答 `$park`，而且这个"停下"要指名是谁在等。**
 
-一步的工作挂起了，就在这一相结果里属于它的那一格答：
+这个状态本来就能完整穿过门，这也正是本决策小的原因：booth 把挂起的 run 当**值**交回来——`ctx.dispatch` 跑完 job 把 outcome 当 JSON 返回，门（aura 的 `HostOp::Dispatch` 臂）根本不知道"挂起"是什么。于是停下的状态就落在被派发的那一格 op 里，和别的答案并排：
 
 ```json
-{ "result": "parked", "token": 7, "journal": "<base64>", "origin": "<the run's id>" }
+{ "result": "done", "value": { "parked": { "tokens": [7], "journal": "<base64>", "origin": "<the run's id>" } } }
 ```
 
 - **`token`/`journal` 是内层 run 的**——score 自己的可携带形态，在程序停下的地方铸造，不是节点记住的事实。节点在两次调用之间不保留任何东西，这一点不变：journal 就是全部状态。
@@ -39,4 +39,4 @@
 
 ## Open
 
-- 门那一侧（`HostOp::Dispatch` → realm）必须把"停下的 `JobOutcome`"转述出去而不是压平成错误，并且用门自己的词汇说清楚。在它做到之前，节点这条臂还没有生产者可读。
+- 见证：一个跑在真节点上的 score 程序，经 `dispatch` 停下并被驱动两趟。节点那条臂已经落地（`crates/runtime/src/remote.rs` 的 `parked_key`），还缺的是由内向外的续跑方（gravity）和驱动它的 smoke 腿。
