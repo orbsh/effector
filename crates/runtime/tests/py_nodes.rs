@@ -121,3 +121,67 @@ def interface_schema(args=None):
     assert!(text.contains("refuses a bare string"), "the message says why: {text}");
     assert!(text.contains("{\"slot\":"), "and shows the spelling: {text}");
 }
+const VARIANT_SCRIPT: &str = r#"
+def interface_schema(args=None):
+    return {"nodes": [text("hi", variant="muted"), frame(text("a"), variant="card")]}
+"#;
+
+#[test]
+fn a_variant_is_a_name_the_venue_maps() {
+    // The page names the intent; the venue's table owns the class string (ADR-0061 §4). Nothing
+    // here spells a class, and the class lands where the wire's attrs put it.
+    let schema = introspect(
+        VARIANT_SCRIPT,
+        Some(&json!({
+            "ui": "ui:",
+            "tokens": {"text": {"muted": "muted"}, "frame": {"card": "is-card"}}
+        })),
+    )
+    .unwrap();
+    let nodes = schema["nodes"].as_array().unwrap();
+    assert_eq!(
+        nodes[0],
+        json!({"type": "text", "attrs": {"class": ["muted"]}, "source": {"default": "hi"}})
+    );
+    assert_eq!(
+        nodes[1]["attrs"],
+        json!({"class": ["is-card"]}),
+        "a frame's variant reaches the same lane: {nodes:?}"
+    );
+    assert_eq!(nodes[1]["type"], "frame");
+}
+
+#[test]
+fn an_unknown_variant_names_the_set_it_was_not_in() {
+    // A venue with a table but no variants for this type: the error says which type declared none.
+    let err = introspect(
+        VARIANT_SCRIPT,
+        Some(&json!({"ui": "ui:", "tokens": {"text": {"muted": "muted"}}})),
+    )
+    .expect_err("frame declared no variants");
+    let text = format!("{err:#}");
+    assert!(text.contains("not a variant"), "the message says what failed: {text}");
+    assert!(text.contains("none declared"), "and that the type declared none: {text}");
+
+    // A type with names: the error lists them, so a typo is fixable from the message alone.
+    let err = introspect(
+        r#"
+def interface_schema(args=None):
+    return {"nodes": [text("hi", variant="loud")]}
+"#,
+        Some(&json!({"ui": "ui:", "tokens": {"text": {"muted": "muted", "danger": "danger"}}})),
+    )
+    .expect_err("loud is not a text variant");
+    let text = format!("{err:#}");
+    assert!(text.contains("danger, muted"), "the set is listed in order: {text}");
+}
+
+#[test]
+fn a_session_with_no_table_has_no_variants() {
+    // No `tokens` fact at all is not an error by itself — only naming a variant is, and then the
+    // message says the venue declared none rather than inventing a class.
+    let err = introspect(VARIANT_SCRIPT, Some(&json!({"ui": "ui:"})))
+        .expect_err("a venue with no table has no variants");
+    let text = format!("{err:#}");
+    assert!(text.contains("none declared"), "the venue's silence is the answer: {text}");
+}
