@@ -135,3 +135,4 @@ fn mount_needs_a_declared_island() {
     let text = format!("{err:#}");
     assert!(text.contains("@island"), "the error says what to declare: {text}");
 }
+
