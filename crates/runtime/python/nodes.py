@@ -35,6 +35,22 @@ class _Bound(dict):
         self.pointer = pointer
 
 
+class _ListSource(dict):
+    """A `tiles` reading a rows SIGNAL: the slot name now, the subscription at compile time.
+
+    The wire sees `{"slot": ...}` like any other list source; the draw pass is what turns the
+    signal into keyed `append`/`remove` (see `venue._bind_drawing`).
+    """
+
+    __slots__ = ("signal", "view", "slot")
+
+    def __init__(self, slot, signal, view):
+        super().__init__({"slot": slot})
+        self.slot = slot
+        self.signal = signal
+        self.view = view
+
+
 def _drop_none(**kw):
     """The keyword arguments minus the `None`s; empty collapses to `None` (absent, never null)."""
     out = {k: v for k, v in kw.items() if v is not None}
@@ -229,9 +245,25 @@ def path(value=None, *, horizontal=None, selector=None, source=None, id=None, va
     )
 
 
-def tiles(*children, dir=None, fields=None, header=None, selector=None, step=None, window=None,
-          wrap=None, source=None, id=None, variant=None):
-    """One container for a slot's items: `window` says how many are on it, `step` what advances."""
+def tiles(*children, rows=None, view=None, dir=None, fields=None, header=None, selector=None,
+          step=None, window=None, wrap=None, source=None, id=None, variant=None):
+    """One container for a slot's items: `window` says how many are on it, `step` what advances.
+
+    Two forms, and they do not mix: static `children` (drawn once, like any other node) or `rows=`
+    a rows SIGNAL whose rows become keyed list entries — `view(row)` turns one row into a node, and
+    its `id` is what a later `remove` names. The list form owns its slot: the venue names it, so a
+    page never spells one.
+    """
+    if rows is not None:
+        if not _is_signal(rows):
+            raise TypeError(f"tiles: rows= takes a signal of rows, got {rows!r}")
+        if children or source is not None:
+            raise TypeError("tiles: rows= is the list form; it takes no children and no source=")
+        source = _ListSource(_list_slot(), rows, view)
+        children_out = None
+    else:
+        source = as_source(source, constants=False)
+        children_out = list(children) or None
     return _drop_none(
         type="tiles",
         attrs=_variant(
@@ -240,9 +272,9 @@ def tiles(*children, dir=None, fields=None, header=None, selector=None, step=Non
             variant,
             "tiles",
         ),
-        source=as_source(source, constants=False),
+        source=source,
         id=id,
-        children=list(children) or None,
+        children=children_out,
     )
 
 

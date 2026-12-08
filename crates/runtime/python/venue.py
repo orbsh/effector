@@ -31,6 +31,10 @@ _island_scopes: list = []
 # rewrites that field and nothing else — the subtree is not rebuilt, so the renderer keeps its
 # nodes (focus, scroll, animation) across the update.
 _fields: list = []
+# List bindings: a rows signal compiled onto a renderer list slot. Rows enter and leave by keyed
+# `append`/`remove` — the id is the row's own, so the renderer reuses the node it already has.
+_lists: list = []
+_list_seq: list = [0]
 
 
 def _namespace():
@@ -74,6 +78,10 @@ def _mount_door():
         for entry in _fields:
             entry[3] = False
         _fields.clear()
+        # Same rule for lists: the rows signal of the PREVIOUS drawing is not the new one's.
+        for entry in _lists:
+            entry[4] = False
+        _lists.clear()
         result = hit(where)
         frames = []
         if isinstance(result, dict):
@@ -83,8 +91,8 @@ def _mount_door():
         for (sig, slot, view, live) in _bindings:
             if live:
                 frames.append(set(slot, view(sig.value)))
-        _bind_drawing(frames)
-        _answer(frames, device)
+        fill = _bind_drawing(frames)
+        _answer(fill + frames, device)
         return result
 
     return _location_door
@@ -211,6 +219,56 @@ def _field_bind(sig, slot, pointer):
     _core_api["effect"](redraw)
 
 
+def _list_slot():
+    """A slot name no other drawing used: a reclaimed name would meet rows it did not put there."""
+    _list_seq[0] += 1
+    page = (_page_path[0] or "/").strip("/").replace("/", ".") or "root"
+    return f"__rows.{page}.{_list_seq[0]}"
+
+
+def _row_node(row, view, slot):
+    """One row as a node with an id: the id is what `remove`/`move` name, so it cannot be absent."""
+    node = view(row) if view is not None else row
+    if not isinstance(node, dict):
+        raise TypeError(f"rows: {row!r} did not become a node (got {node!r})")
+    row_id = node.get("id")
+    if not isinstance(row_id, str) or not row_id:
+        raise TypeError(f"rows: a row needs a non-empty id, which is what kernels name ({node!r})")
+    return node, row_id
+
+
+def _list_bind(sig, slot, view, ids):
+    """Subscribe a list slot to its rows signal.
+
+    Rows enter and leave by id (`append` names the node, `remove` names the id), so the renderer
+    keeps the nodes it already drew for the rows that stayed. A reorder is NOT yet compiled: the
+    order of the wire's ops is a plan, and a plan nobody wrote is not worth guessing.
+    """
+    entry = [sig, slot, view, list(ids), True]
+    drawn = [False]
+
+    def redraw():
+        rows = list(sig.value)
+        if not drawn[0]:
+            drawn[0] = True
+            return
+        if not entry[4]:
+            return
+        nodes = [_row_node(row, view, slot) for row in rows]
+        now = [row_id for _node, row_id in nodes]
+        before = entry[3]
+        gone = [row_id for row_id in before if row_id not in now]
+        added = [(node, row_id) for node, row_id in nodes if row_id not in before]
+        ops = [remove(slot, row_id) for row_id in gone]
+        ops += [append(slot, node) for node, _row_id in added]
+        entry[3] = now
+        if ops:
+            _answer(ops, _device[0])
+
+    _lists.append(entry)
+    _core_api["effect"](redraw)
+
+
 def _bind_drawing(frames):
     """Resolve the signals a drawing read into field bindings.
 
@@ -219,10 +277,20 @@ def _bind_drawing(frames):
     subscription. Later draws see plain dicts — the walk is a compile step, not a comparison.
     """
 
+    fill = []
+
     def walk(node, slot, pointer):
         for key, value in list(node.items()):
             here = f"{pointer}/{key}"
-            if isinstance(value, _Bound):
+            if isinstance(value, _ListSource):
+                # The slot the renderer reads rows from, and the appends that put them there
+                # BEFORE the tree that shows them.
+                rows = list(value.signal.value)
+                nodes = [_row_node(row, value.view, value.slot) for row in rows]
+                fill.extend(append(value.slot, row_node) for row_node, _id in nodes)
+                _list_bind(value.signal, value.slot, value.view, [i for _n, i in nodes])
+                node[key] = {"slot": value.slot}
+            elif isinstance(value, _Bound):
                 node[key] = dict(value)
                 _field_bind(value.signal, slot, here + value.pointer)
             elif isinstance(value, dict):
@@ -239,6 +307,7 @@ def _bind_drawing(frames):
         if isinstance(data, dict):
             slot = op.get("slot")
             walk(data, slot if isinstance(slot, str) else "", "")
+    return fill
 
 
 def patch(slot, path, value, op="replace", id=None):
