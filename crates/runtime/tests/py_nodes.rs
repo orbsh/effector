@@ -14,13 +14,13 @@ const SCRIPT: &str = r#"
 def interface_schema(args=None):
     return {"nodes": [
         text("hi"),
-        text(source="list.n"),
+        text(source={"slot": "list.n"}),
         text("5", format="$"),
         button("Go", oneshot=True),
         image("u.png", desc="a picture", thumb=True),
-        input(source="draft", kind="text", multiline=True),
+        input(source={"slot": "draft"}, kind="text", multiline=True),
         frame(text("a"), horizontal=True, sink="list.echo"),
-        tiles(source="list.items", window={"size": 3}),
+        tiles(source={"slot": "list.items"}, window={"size": 3}),
         entry(text("row"), horizontal=True),
         panel(text("inside"), place="right", state="closed"),
     ]}
@@ -105,4 +105,19 @@ def interface_schema(args=None):
     .expect_err("a container reads a slot, not a literal");
     let text = format!("{err:#}");
     assert!(text.contains("source="), "the error names the keyword: {text}");
+}
+
+#[test]
+fn a_bare_string_is_refused_where_an_address_is_written() {
+    let err = introspect(
+        r#"
+def interface_schema(args=None):
+    return {"nodes": [text(source="list.n")]}
+"#,
+        Some(&json!({"ui": "ui:"})),
+    )
+    .expect_err("a bare string cannot say slot-or-literal");
+    let text = format!("{err:#}");
+    assert!(text.contains("refuses a bare string"), "the message says why: {text}");
+    assert!(text.contains("{\"slot\":"), "and shows the spelling: {text}");
 }

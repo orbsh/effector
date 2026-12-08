@@ -20,20 +20,16 @@ def _drop_none(**kw):
     return out or None
 
 
-def _slot_of(value):
-    """A signal reads as the slot it writes through; anything else is itself."""
-    slot = getattr(value, "slot", None)
-    return slot if isinstance(slot, str) else value
-
-
 def as_source(value=None, default=None, constants=True):
     """A read channel — `source=`, or a node's positional value as its fallback.
 
-    A bare string names a slot; a dict is a `Source` already; a constant is the fallback of a
-    literal-only node. `default` is the positional value folded in, exactly as `{slot, default}`
-    means in the wire.
+    A dict is the `Source` as written (`{"slot": ...}` reads a slot, `{"default": ...}` is a
+    literal); a constant is the positional fallback of a value node. A BARE STRING is refused:
+    `source="list.n"` cannot say whether it means that slot or the text `list.n`, and the
+    reference SDK refuses it for the same reason — a name is not typed at the point of use.
+    `default` is the positional value folded in, exactly as `{slot, default}` means in the wire.
     """
-    entry = _address(_slot_of(value), "source", "slot", constants=constants)
+    entry = _address(value, "source", "slot", constants=constants)
     if default is not None and "default" not in entry:
         entry["default"] = default
     return entry or None
@@ -53,18 +49,22 @@ def as_sink(value=None):
 
 
 def _address(value, name, key, constants=False):
-    """One channel's entry: a dict is the address as written, a string is its name."""
+    """One channel's entry: a dict is the address as written, else a constant where that is one."""
     if value is None:
         return {}
     if isinstance(value, dict):
         return dict(value)
     if isinstance(value, str):
-        return {key: value}
+        raise TypeError(
+            f'{name}= refuses a bare string ({value!r}): an address is written '
+            f'{name}={{"{key}": {value!r}}}; a literal goes positionally or as '
+            f'{name}={{"default": {value!r}}}'
+        )
     if constants:
         return {"default": value}
     raise TypeError(
-        f"{name}= takes a string, a dict or a constant, got {value!r} — write "
-        f"{name}=<name> or {name}=None"
+        f"{name}= takes an address dict or a constant, got {value!r} — this node has no "
+        f"literal value, so write {name}={{{key!r}: <name>}}"
     )
 
 
