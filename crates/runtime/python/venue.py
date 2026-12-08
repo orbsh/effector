@@ -27,6 +27,10 @@ _landings = {}
 _land_seq = [0]
 _page_path: list = [None]
 _island_scopes: list = []
+# Field bindings: a signal read by ONE field of a drawn tree, addressed by JSON Pointer. A change
+# rewrites that field and nothing else — the subtree is not rebuilt, so the renderer keeps its
+# nodes (focus, scroll, animation) across the update.
+_fields: list = []
 
 
 def _namespace():
@@ -65,6 +69,11 @@ def _mount_door():
         for scope in _island_scopes:
             scope.dispose()
         _island_scopes.clear()
+        # The drawn tree's field bindings belonged to THAT drawing: the next one re-reads its own
+        # signals, and a stale subscription would patch a path the new tree may not have.
+        for entry in _fields:
+            entry[3] = False
+        _fields.clear()
         result = hit(where)
         frames = []
         if isinstance(result, dict):
@@ -74,6 +83,7 @@ def _mount_door():
         for (sig, slot, view, live) in _bindings:
             if live:
                 frames.append(set(slot, view(sig.value)))
+        _bind_drawing(frames)
         _answer(frames, device)
         return result
 
@@ -171,6 +181,64 @@ def move(slot, id, position):
         "id": id,
         "position": _position(position, "move"),
     }
+
+
+def _is_signal(value):
+    """Whether a value is a signal — the one thing a field can subscribe to."""
+    return isinstance(value, _core_api["Signal"])
+
+
+def _field_bind(sig, slot, pointer):
+    """Subscribe one field of a drawn tree to the signal that fed it.
+
+    The address is the wire's own: `patch` takes a slot and a JSON Pointer into the target's wire
+    shape, which the renderer applies in place. Nothing compares trees: the compile pass knew the
+    pointer when it drew the node.
+    """
+    entry = [sig, slot, pointer, True]
+    drawn = [False]
+
+    def redraw():
+        value = sig.value  # the read is the subscription; the first run only sets it up
+        if not drawn[0]:
+            drawn[0] = True
+            return
+        if not entry[3]:
+            return
+        _answer([patch(slot, pointer, value)], _device[0])
+
+    _fields.append(entry)
+    _core_api["effect"](redraw)
+
+
+def _bind_drawing(frames):
+    """Resolve the signals a drawing read into field bindings.
+
+    Every `source` a builder filled from a signal is a `_Bound` that remembers the signal; here
+    the drawn tree is walked ONCE, each such field becomes a plain wire dict plus a (slot, pointer)
+    subscription. Later draws see plain dicts — the walk is a compile step, not a comparison.
+    """
+
+    def walk(node, slot, pointer):
+        for key, value in list(node.items()):
+            here = f"{pointer}/{key}"
+            if isinstance(value, _Bound):
+                node[key] = dict(value)
+                _field_bind(value.signal, slot, here + value.pointer)
+            elif isinstance(value, dict):
+                walk(value, slot, here)
+            elif isinstance(value, list):
+                for index, item in enumerate(value):
+                    if isinstance(item, dict):
+                        walk(item, slot, f"{here}/{index}")
+
+    for op in frames:
+        if op.get("action") not in ("create", "set"):
+            continue
+        data = op.get("data")
+        if isinstance(data, dict):
+            slot = op.get("slot")
+            walk(data, slot if isinstance(slot, str) else "", "")
 
 
 def patch(slot, path, value, op="replace", id=None):

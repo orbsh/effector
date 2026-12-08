@@ -19,6 +19,22 @@ written for one reads the same in the other. Not ported: pydantic validation.
 """
 
 
+class _Bound(dict):
+    """A `source` filled from a signal: the wire shape now, and the signal the draw pass turns
+    into a field-level `patch` — so a change rewrites one field, not the whole slot.
+
+    A dict subclass on purpose: it IS the wire's `Source` until the compile pass resolves it, so a
+    builder needs no second return value and a page needs no second vocabulary.
+    """
+
+    __slots__ = ("signal", "pointer")
+
+    def __init__(self, entry, signal, pointer="/default"):
+        super().__init__(entry)
+        self.signal = signal
+        self.pointer = pointer
+
+
 def _drop_none(**kw):
     """The keyword arguments minus the `None`s; empty collapses to `None` (absent, never null)."""
     out = {k: v for k, v in kw.items() if v is not None}
@@ -65,7 +81,16 @@ def as_source(value=None, default=None, constants=True):
     entry = _address(value, "source", "slot", constants=constants)
     if default is not None and "default" not in entry:
         entry["default"] = default
-    return entry or None
+    if not entry:
+        return None
+    # A signal is not a value to copy: it is a field that keeps reading. The wire gets today's
+    # value; the draw pass gets the subscription (see `venue._bind_drawing`). Only the constant
+    # shape is wrapped — a `{"slot": ...}` address is an address, whatever came positionally.
+    # `set` is this SDK's op builder, so the shape check is spelled without it.
+    if len(entry) == 1 and _is_signal(entry.get("default")):
+        signal = entry["default"]
+        return _Bound({"default": signal.value}, signal)
+    return entry
 
 
 def as_sink(value=None):
