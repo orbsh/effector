@@ -248,6 +248,18 @@ def ctx_iterate(booth_type, booth_key, handler, args=None):
         }
     }
 
+    // The venue adapter (ADR-0061 §2): `@page` and the ONE address every page is reached by.
+    // It reads `venue` lazily, so a booth with no pages and no declared namespace still loads.
+    {
+        let globals = module.dict();
+        py.run(
+            CString::new(include_str!("../../python/venue.py"))?.as_c_str(),
+            Some(&globals),
+            Some(&globals),
+        )
+        .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("venue prelude: {e}")))?;
+    }
+
     // Execute the module body with the module dict as globals so the
     // decorators resolve `on` (bound above, before the body runs).
     let globals = module.dict();
