@@ -35,6 +35,10 @@ _fields: list = []
 # `append`/`remove` — the id is the row's own, so the renderer reuses the node it already has.
 _lists: list = []
 _list_seq: list = [0]
+# Region bindings: a conditional compiled onto a slot a box reads. A branch swap is one `set` of
+# that slot — the replace unit is chosen when the page is written, never inferred from a tree.
+_regions: list = []
+_region_seq: list = [0]
 # The data slots this drawing wrote with `set` (a page's own ops and its bindings): a slot is a
 # place on a screen, so it is dropped with the screen.
 _slots: list = []
@@ -98,6 +102,11 @@ def _mount_door():
             entry[4] = False
             retired.append(drop(entry[1], "list"))
         _lists.clear()
+        # A region's slot holds a branch of THIS drawing: it goes with the rest of it.
+        for entry in _regions:
+            entry[4] = False
+            retired.append(drop(entry[1], "data"))
+        _regions.clear()
         # Every data slot the drawing wrote with `set`, the page's own ops included.
         retired.extend(drop(slot, "data") for slot in _slots)
         _slots.clear()
@@ -221,6 +230,37 @@ def _is_signal(value):
     return isinstance(value, _core_api["Signal"])
 
 
+def _region_slot():
+    """A slot name for one conditional site: nothing else reads it, so nothing else can collide."""
+    _region_seq[0] += 1
+    page = (_page_path[0] or "/").strip("/").replace("/", ".") or "root"
+    return f"__when.{page}.{_region_seq[0]}"
+
+
+def _region_bind(cond, slot, then_node, else_node):
+    """Subscribe one box to the signal that chooses its branch.
+
+    Both branches are built when the page is drawn, so a swap sends one of them — `set` of the
+    region's own slot, which is exactly the node the box already reads. Nothing is re-derived and
+    nothing is compared: the two candidates existed before the choice did.
+    """
+    entry = [cond, slot, then_node, else_node, True]
+    drawn = [False]
+
+    def redraw():
+        chosen = then_node if cond.value else else_node
+        _ = cond.value  # the read is the subscription
+        if not drawn[0]:
+            drawn[0] = True
+            return
+        if not entry[4]:
+            return
+        _answer([set(slot, chosen)], _device[0])
+
+    _regions.append(entry)
+    _core_api["effect"](redraw)
+
+
 def _field_bind(sig, slot, pointer):
     """Subscribe one field of a drawn tree to the signal that fed it.
 
@@ -318,7 +358,11 @@ def _bind_drawing(frames):
     def walk(node, slot, pointer):
         for key, value in list(node.items()):
             here = f"{pointer}/{key}"
-            if isinstance(value, _ListSource):
+            if isinstance(value, _Region):
+                fill.append(set(value.slot, value.then))
+                _region_bind(value.cond, value.slot, value.then, value.otherwise)
+                node[key] = dict(value)
+            elif isinstance(value, _ListSource):
                 # The slot the renderer reads rows from, and the appends that put them there
                 # BEFORE the tree that shows them.
                 rows = list(value.signal.value)

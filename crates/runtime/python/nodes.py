@@ -35,6 +35,23 @@ class _Bound(dict):
         self.pointer = pointer
 
 
+class _Region(dict):
+    """A box whose content is a branch chosen by a signal (see `when`).
+
+    The wire sees `frame(source={"slot": ...})`; the draw pass fills the slot with the chosen
+    branch and subscribes to the signal, so a swap is one `set` of that slot.
+    """
+
+    __slots__ = ("slot", "cond", "then", "otherwise")
+
+    def __init__(self, slot, cond, then, otherwise):
+        super().__init__({"slot": slot})
+        self.slot = slot
+        self.cond = cond
+        self.then = then
+        self.otherwise = otherwise
+
+
 class _ListSource(dict):
     """A `tiles` reading a rows SIGNAL: the slot name now, the subscription at compile time.
 
@@ -243,6 +260,22 @@ def path(value=None, *, horizontal=None, selector=None, source=None, id=None, va
         source=as_source(source, default=value),
         id=id,
     )
+
+
+def when(cond, then, *, otherwise):
+    """A conditional as a REGION: a box that draws one of two nodes, chosen by a signal.
+
+    Both branches are built when the page is written, so the replace unit is a slot named here —
+    a swap is `set` of that slot, not a re-derived tree. Both are required: a conditional with no
+    other branch is an append that happens sometimes, which is a different thing (and a different
+    compile); saying so beats guessing which one was meant.
+    """
+    if not _is_signal(cond):
+        raise TypeError(f"when: the condition must be a signal, got {cond!r}")
+    for name, node in (("then", then), ("otherwise", otherwise)):
+        if not isinstance(node, dict):
+            raise TypeError(f"when: {name}= must be a node, got {node!r}")
+    return _drop_none(type="frame", source=_Region(_region_slot(), cond, then, otherwise))
 
 
 def tiles(*children, rows=None, view=None, dir=None, fields=None, header=None, selector=None,
