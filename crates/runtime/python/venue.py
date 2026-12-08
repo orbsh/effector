@@ -19,6 +19,7 @@
 
 _ui = None
 _pages = {}
+__claims = []
 _door = [False]
 _bindings = []
 _device: list = [None]
@@ -276,13 +277,21 @@ def land(fn):
     return name
 
 
-def page(path):
-    """Register the screen at `path`; the first one mounts this booth's address."""
+def page(path, auth=False):
+    """Register the screen at `path`; the first one mounts this booth's address.
+
+    The claims travel with the declaration (ADR-0060): the schema carries the paths this booth
+    serves, so the venue answers 404 and duplicate claims from the declaration instead of a
+    second table. Two pages on one path is a startup error — one path, one owner.
+    """
     if not isinstance(path, str) or not path.startswith("/"):
         raise ValueError(f"page: a path starts with '/' (got {path!r})")
+    if any(c["path"] == path for c in __claims):
+        raise ValueError(f"page: {path} is already drawn by this booth")
 
     def declare(fn):
         _pages[path] = fn
+        __claims.append({"path": path, "auth": bool(auth)})
         if not _door[0]:
             _door[0] = True
             _mount_door()

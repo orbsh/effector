@@ -35,6 +35,31 @@ fn a_page_mounts_one_transient_address_in_the_venues_namespace() {
         .expect("the landing address is declared");
     assert_eq!(land["transient"], json!(true), "a landing is now-or-never: {schema}");
     assert_eq!(land["key"], json!("device"), "a landing belongs to one screen: {schema}");
+    // The paths this booth serves ride its declaration (ADR-0060): the venue's 404 and duplicate
+    // answers are derived from here, never from a second table.
+    assert_eq!(
+        schema["claims"],
+        json!([{"path": "/chat", "auth": false}, {"path": "/", "auth": false}]),
+        "the page table is the claim: {schema}"
+    );
+}
+
+const DUP: &str = r#"
+@page("/chat")
+def a(where):
+    return None
+
+@page("/chat")
+def b(where):
+    return None
+"#;
+
+#[test]
+fn two_pages_on_one_path_refuse_to_load() {
+    let err = introspect(DUP, Some(&json!({"ui": "ui:"})))
+        .expect_err("one path has one owner");
+    let text = format!("{err:#}");
+    assert!(text.contains("already drawn"), "the error names the collision: {text}");
 }
 
 #[test]

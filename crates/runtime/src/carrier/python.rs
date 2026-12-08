@@ -305,6 +305,7 @@ def ctx_iterate(booth_type, booth_key, handler, args=None):
     };
     let reg_handle: Py<PyList> = registry.clone().unbind();
     let hooks_handle: Py<PyList> = hooks.clone_ref(py);
+    let claims_handle: Py<pyo3::types::PyDict> = module_dict_at_load.clone().unbind();
     let explicit_fn: Option<Py<PyAny>> =
         module.getattr("interface_schema").ok().map(|f| f.unbind());
     let merge = PyCFunction::new_closure(py, None, None, move |_args, _kw| {
@@ -384,6 +385,22 @@ def ctx_iterate(booth_type, booth_key, handler, args=None):
                         "hooks".into(),
                         Value::Array(hs.into_iter().map(Value::String).collect()),
                     );
+                }
+            }
+        }
+        // The page claims (ADR-0060): the booth's own table, as data. The engine stores it
+        // opaque; the venue derives 404 and duplicate answers from it and learns no route.
+        if let Some(claims) = claims_handle
+            .bind(py)
+            .get_item("__claims")
+            .ok()
+            .flatten()
+        {
+            let value = json_from_py(py, &claims)
+                .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
+            if !value.is_null() {
+                if let Value::Object(map) = &mut merged {
+                    map.insert("claims".into(), value);
                 }
             }
         }
