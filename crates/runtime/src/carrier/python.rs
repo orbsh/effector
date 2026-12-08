@@ -248,6 +248,18 @@ def ctx_iterate(booth_type, booth_key, handler, args=None):
         }
     }
 
+    // The MVVM core (ADR-0061 §2): state, signals, effects — it knows no event name and no
+    // namespace. The venue adapter below binds its values to this venue's names.
+    {
+        let globals = module.dict();
+        py.run(
+            CString::new(include_str!("../../python/core.py"))?.as_c_str(),
+            Some(&globals),
+            Some(&globals),
+        )
+        .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("core prelude: {e}")))?;
+    }
+
     // The venue adapter (ADR-0061 §2): `@page` and the ONE address every page is reached by.
     // It reads `venue` lazily, so a booth with no pages and no declared namespace still loads.
     {

@@ -20,6 +20,8 @@
 _ui = None
 _pages = {}
 _door = [False]
+_bindings = []
+_device: list = [None]
 
 
 def _namespace():
@@ -43,11 +45,23 @@ def _mount_door():
         where = envelope.get("data")
         if not isinstance(where, dict):
             where = {}
+        device = envelope.get("device")
+        if isinstance(device, str) and device:
+            # This session's screen. A signal drawn later (a click, a timer) speaks to it —
+            # the venue types a booth's frames at ONE device, the one it is a session for.
+            _device[0] = device
         hit = _pages.get(where.get("path", "/"))
         if hit is None:
             return None
         result = hit(where)
-        _answer(result, envelope.get("device"))
+        frames = []
+        if isinstance(result, dict):
+            frames.append(result)
+        elif isinstance(result, list):
+            frames.extend(result)
+        for (sig, slot, view) in _bindings:
+            frames.append(set(slot, view(sig.value)))
+        _answer(frames, device)
         return result
 
     return _location_door
@@ -194,6 +208,31 @@ def draw(*operations):
         if not isinstance(op, dict) or op.get("action") not in _ACTIONS:
             raise ValueError(f"draw: {op!r} is not one of the frame's actions")
     return list(operations)
+
+
+class _ScreenSignal(_core_api["Signal"]):
+    """A signal that also draws: `.at(slot, view)` writes `view(value)` into `slot` — once when
+    the page opens, and again whenever the value changes."""
+
+    def at(self, slot, view):
+        slot = _slot(slot, "at")
+        drawn = [False]
+
+        def redraw():
+            value = self.value  # the read is the subscription; the first run only sets it up
+            if not drawn[0]:
+                drawn[0] = True
+                return
+            _answer([set(slot, view(value))], _device[0])
+
+        _bindings.append((self, slot, view))
+        _core_api["effect"](redraw)
+        return self
+
+
+def signal(value):
+    """A value of this screen; `.at(slot, view)` also draws it."""
+    return _ScreenSignal(value)
 
 
 def page(path):
