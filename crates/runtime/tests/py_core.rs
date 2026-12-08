@@ -1,3 +1,7 @@
+// The subject is the python carrier: without the feature it does not exist, and a workspace-wide
+// `cargo test` (default features = steel) must not fail to COMPILE because of it.
+#![cfg(feature = "python")]
+
 //! ADR-0061 §2: the core is a language library, not carrier semantics — a script with signals,
 //! a page and a handler loads through the same carrier seam as any other script.
 

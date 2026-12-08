@@ -1,0 +1,44 @@
+name: gate
+
+# Why this file exists: effector has had no CI at all, so a push that broke the workspace or brought
+# a warning in landed green on every remote. The gate is the script (`scripts/gate.nu`); this only
+# calls it, so there is one definition of "green".
+#
+# The python pass is the reason the script exists in this shape: the workspace run uses the DEFAULT
+# features (steel), and the python carrier's tests are gated out without it. A gate that never
+# compiled the python half once reported green for months of pushes, which is the failure mode this
+# file is meant to make impossible.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: rust, with clippy
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+          cargo --version
+
+      # pyo3 links libpython: the runner's python3 exists, its development headers/lib do not.
+      - name: python, for the python carrier gate
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-dev
+          python3 --version
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: hustcer/setup-nu@v3
+        with:
+          version: "*"
+
+      - name: the gate
+        run: nu scripts/gate.nu
