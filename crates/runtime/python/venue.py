@@ -38,6 +38,9 @@ _list_seq: list = [0]
 # The data slots this drawing wrote with `set` (a page's own ops and its bindings): a slot is a
 # place on a screen, so it is dropped with the screen.
 _slots: list = []
+# Whether a page is being drawn right now. A binding made WHILE drawing belongs to that drawing; a
+# binding made at module level belongs to the session and paints on every turn.
+_drawing: list = [False]
 
 
 def _namespace():
@@ -77,10 +80,14 @@ def _mount_door():
         for scope in _island_scopes:
             scope.dispose()
         _island_scopes.clear()
+        kept = []
         for entry in _bindings:
-            entry[3] = False
-            retired.append(drop(entry[1], "data"))
-        _bindings.clear()
+            if entry[4]:
+                entry[3] = False
+                retired.append(drop(entry[1], "data"))
+            else:
+                kept.append(entry)
+        _bindings[:] = kept
         # The drawn tree's field bindings belonged to THAT drawing: the next one re-reads its own
         # signals, and a stale subscription would patch a path the new tree may not have.
         for entry in _fields:
@@ -94,17 +101,22 @@ def _mount_door():
         # Every data slot the drawing wrote with `set`, the page's own ops included.
         retired.extend(drop(slot, "data") for slot in _slots)
         _slots.clear()
-        result = hit(where)
+        _drawing[0] = True
+        try:
+            result = hit(where)
+        finally:
+            _drawing[0] = False
         frames = []
         if isinstance(result, dict):
             frames.append(result)
         elif isinstance(result, list):
             frames.extend(result)
-        for (sig, slot, view, live) in _bindings:
+        # What the PAGE wrote belongs to this drawing; what a session-level binding paints does not.
+        _slots.extend(op["slot"] for op in frames if op.get("action") == "set")
+        for (sig, slot, view, live, _born) in _bindings:
             if live:
                 frames.append(set(slot, view(sig.value)))
         fill = _bind_drawing(frames)
-        _slots.extend(op["slot"] for op in frames if op.get("action") == "set")
         _answer(retired + fill + frames, device)
         return result
 
@@ -393,8 +405,10 @@ class _ScreenSignal(_core_api["Signal"]):
         drawn = [False]
 
         # A live flag beside the binding: disposal (an island leaving the page) has to stop the
-        # redraw itself, not only forget the tuple — the effect is already subscribed.
-        entry = [self, slot, view, True]
+        # redraw itself, not only forget the tuple — the effect is already subscribed. The last
+        # field says whether a DRAWING made this binding: a turn ends those, and keeps the ones a
+        # module-level `at` made (the session's own, painted on every turn).
+        entry = [self, slot, view, True, _drawing[0]]
 
         def redraw():
             value = self.value  # the read is the subscription; the first run only sets it up
