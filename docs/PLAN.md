@@ -26,6 +26,7 @@ The decisions live in `docs/adr/`, the design in the wiki (`stateless-agent-arch
   - [x] 3 — the dial token replaces the signed register — 2026-11-16
   - [x] 4 — the launcher (`effector-launch`, `docker run --rm --init`) — 2026-11-16
   - [x] 5 — the resource contract, all three kinds (`git`, `object`, `archive`) — 2026-11-17, `archive` 2026-11-18
+  - [x] the fourth kind, `sql`: a remote database asked rather than moved (`query` → rows as JSON) — 2026-12-09, aura ADR-0062
   - [ ] the container backend — until it exists the `disposable` domain has no backend — blocking for a turn's freshly written code
   - [ ] a Kubernetes `Job` backend — later, same contract
 
