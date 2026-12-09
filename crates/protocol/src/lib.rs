@@ -410,20 +410,29 @@ pub enum HostOp {
     },
     /// `ctx.timer.cancel`: idempotent by contract — an unknown id is a no-op, not an
     /// error, the same rule the in-process face states.
-    TimerCancel { timer_id: u64 },
+    TimerCancel {
+        timer_id: u64,
+    },
     /// `ctx.queue.depth(event)`: the live backlog count for the queue this instance
     /// is bound to (ADR-0038 §1 — a route that binds another instance is "no route",
     /// answered as an error string, not as zero).
-    QueueDepth { event: String },
+    QueueDepth {
+        event: String,
+    },
     /// `ctx.queue.skip_to_head(event)`: advance THIS instance's cursor to the head.
-    QueueSkipToHead { event: String },
+    QueueSkipToHead {
+        event: String,
+    },
     /// `ctx.resource` where the PLANE is not the node: the plane mints the material
     /// (base + credential + mode) from its registry row, and the node that contains the
     /// code moves the bytes (ADR-0003 §1). The credential therefore crosses the wire once
     /// per ask — the alternative, a per-call store capability, has no git story (a git
     /// remote accepts a token or nothing), so it would be a second path for one kind and
     /// this path for the rest.
-    ResourceMaterial { kind: String, verb: String },
+    ResourceMaterial {
+        kind: String,
+        verb: String,
+    },
     /// `ctx.schema()`: the type's persisted `interface_schema` copy — the UPLOADED
     /// version, not a re-introspection (ADR-0027 / Phase 4.5b). Carries no argument:
     /// the frame names the instance, the instance names the type.
@@ -443,8 +452,7 @@ pub struct HostResult {
 mod job;
 
 pub use job::{
-    Attachment, Job, Mode, Need, OnError, Op, Placement, ResourceKind, ResourceReq,
-    Scope,
+    Attachment, Job, Mode, Need, OnError, Op, Placement, ResourceKind, ResourceReq, Scope,
 };
 
 mod payload;
@@ -516,7 +524,11 @@ pub mod resource {
     /// mechanism nobody implements is a promise the operator would discover at the first task, not
     /// at the door they declared it. `archive` was the case that taught this: it is a word in the
     /// protocol so a node can refuse it BY NAME, and being nameable is not being servable.
-    pub const KINDS: [&str; 3] = ["git", "object", "archive"];
+    ///
+    /// `sql` is the one mechanism that moves nothing: the grant names a remote database, the node
+    /// runs a statement on it and answers rows. It is here because a node that cannot speak the kind
+    /// must refuse it by name, and because the venue and the node have to agree on the word.
+    pub const KINDS: [&str; 4] = ["git", "object", "archive", "sql"];
 
     /// Whether `kind` names a mechanism some node implements.
     pub fn is_kind(name: &str) -> bool {
@@ -659,6 +671,20 @@ mod tests {
         assert!(resource::is_kind("git"));
         assert!(resource::is_kind("object"));
         assert!(resource::is_kind("archive"));
+        assert!(resource::is_kind("sql"));
         assert!(!resource::is_kind("ftp"));
+    }
+
+    /// The database mechanisms the venue serves are a subset the node must be able to speak: a
+    /// `mysql` grant would be a word with no driver behind it, and the refusal belongs at the door.
+    #[test]
+    fn a_database_kind_nobody_implements_is_not_a_kind() {
+        assert!(resource::is_kind("sql"));
+        for refused in ["mysql", "sqlite", "duckdb"] {
+            assert!(
+                !resource::is_kind(refused),
+                "`{refused}` must not be a kind"
+            );
+        }
     }
 }

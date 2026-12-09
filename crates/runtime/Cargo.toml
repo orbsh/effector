@@ -30,6 +30,15 @@ anyhow = "1"
 libc = "0.2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util"] }
 tokio-tungstenite = "0.24"
+# A `sql` grant is a REMOTE database, so the node speaks the wire protocol itself: a `psql` shell-out
+# cannot answer typed rows, and asking a machine to install a client is what the grant exists to undo.
+tokio-postgres = { version = "0.7", features = ["with-serde_json-1", "with-chrono-0_4", "with-uuid-1"] }
+tokio-postgres-rustls = "0.13"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
+bytes = "1"
+chrono = { version = "0.4", default-features = false, features = ["std", "serde"] }
+uuid = { version = "1", default-features = false }
 ureq = "2"
 sha2 = "0.10"
 hex = "0.4"

@@ -41,6 +41,10 @@ pub enum Transport {
     /// the second backup of a directory costs the bytes that changed. `ensure` restores a snapshot,
     /// `sync` takes one, and the reference is the snapshot id.
     Archive,
+    /// A REMOTE database. Nothing moves and nothing is mounted: the node connects, runs one
+    /// statement, and answers rows as JSON (aura ADR-0050). The grant names a server, the credential
+    /// names the DSN, and ordering belongs to the database — see `crate::sql`.
+    Sql,
 }
 
 /// Whether the task may write this kind. Publishing an `ro` grant is an ERROR, not a no-op
@@ -86,6 +90,7 @@ impl Spec {
             "git" => Transport::Git,
             "object" => Transport::Object,
             "archive" => Transport::Archive,
+            "sql" => Transport::Sql,
             // Unreachable after the check above; stated rather than wildcarded so a new name in
             // `resource::KINDS` cannot be added without a mechanism to move it.
             _ => bail!("this node cannot move `{kind}` resources"),
@@ -259,11 +264,19 @@ pub fn ensure(
     root: &Path,
     cancel: Option<&dyn Interrupt>,
 ) -> Result<PathBuf> {
+    // A database is asked, not fetched — refused BEFORE the path rules, because it has no `remote`
+    // name to be a path in the first place.
+    if spec.transport == Transport::Sql {
+        bail!("a `sql` grant is queried, not fetched: ask it with `op: query`");
+    }
     let path = location(root, mount, remote)?;
     let outcome = match spec.transport {
         Transport::Git => ensure_git(spec, material, remote, &path, cancel),
         Transport::Object => ensure_object(spec, material, remote, &path, cancel),
         Transport::Archive => ensure_archive(spec, material, remote, &path, cancel),
+        // Unreachable after the refusal above; stated rather than wildcarded so a new mechanism
+        // cannot be added without a decision about how it is fetched.
+        Transport::Sql => bail!("a `sql` grant is queried, not fetched: ask it with `op: query`"),
     };
     if let Err(e) = outcome {
         // A cancelled transfer is not a FAILED one, it is an UNFINISHED one — and what it leaves is a
@@ -294,6 +307,9 @@ pub fn sync(
             spec.label(remote)
         );
     }
+    if spec.transport == Transport::Sql {
+        bail!("a `sql` grant is queried, not published: ask it with `op: query`");
+    }
     let path = location(root, mount, remote)?;
     match spec.transport {
         // A cancelled publish does NOT clean up: the bytes on disk are the task's own work, and
@@ -301,6 +317,12 @@ pub fn sync(
         Transport::Git => sync_git(spec, material, remote, &path, cancel),
         Transport::Object => sync_object(spec, material, remote, &path, cancel),
         Transport::Archive => sync_archive(spec, material, remote, &path, cancel),
+        // A database has nothing to bring here and nothing to send back: its ask is `query`, and a
+        // `get`/`publish` against it is a script using the wrong verb (see `crate::sql`).
+        Transport::Sql => bail!(
+            "`{}:{remote}` is a database: ask it with `op: query`, not get/publish",
+            spec.kind
+        ),
     }
 }
 
