@@ -42,7 +42,7 @@ _region_seq: list = [0]
 # The data slots this drawing wrote with `set` (a page's own ops and its bindings): a slot is a
 # place on a screen, so it is dropped with the screen.
 _slots: list = []
-# The LOCAL (value) plane's names this drawing asked for — a `scope: local` source or sink builds a
+# The `vals` table's names this drawing asked for — a `scope: local` source or sink builds a
 # signal in the renderer's `vals` table, and unlike a data slot nothing else ever retires it (fluxen
 # ADR 0058: a slot dies with its drawing). The name is recorded from the drawn tree, because that is
 # the only place the ask exists: a local channel names its slot in the frame, not in an op.
@@ -115,7 +115,7 @@ def _mount_door():
         # Every data slot the drawing wrote with `set`, the page's own ops included.
         retired.extend(drop(slot, "data") for slot in _slots)
         _slots.clear()
-        # The local plane's names: a `scope: local` channel builds a signal in the renderer's table,
+        # The `vals` table's names: a `scope: local` channel builds a signal in the renderer,
         # and the next drawing may never name it again — so it leaves now, with the rest of this one.
         retired.extend(drop(name, "value") for name in _values)
         _values.clear()
@@ -378,7 +378,7 @@ def _bind_drawing(frames):
     def walk(node, slot, pointer):
         for key, value in list(node.items()):
             here = f"{pointer}/{key}"
-            # A local channel asks the renderer for a signal in the VALUE plane (ADR-0031 §1 there:
+            # A local channel asks the renderer for a signal in the `vals` table (ADR-0031 §1 there:
             # `scope: local` reads/writes `ctx.vals`). Nothing else names it later, so the drawing
             # that asked is the only one who can give it back — recorded here, retired next turn.
             if key in ("source", "sink") and isinstance(value, dict):
