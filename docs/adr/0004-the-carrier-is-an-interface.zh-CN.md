@@ -11,7 +11,7 @@
 
 这个选择在很多地方承重，却从没被写下来。guest 得知何时停止，是因为父进程关掉了 stdin —— 于是**进程的生命周期就是管道的生命周期**。因此摊位无法活得比一轮更久，无法服务两个用户，也无法用别的方式启动。所有部署问题（"怎么让 gravity 服务所有人"）都归约为"换掉载体"，而载体没有可供替换的接缝。
 
-两个代价现在是具体的，而不是假设的。其一，**模型里没有常驻摊位的位置**：让 gravity 服务一个安装的全部用户，需要一个进程多路复用多轮，而当前的生命周期规则直接禁止此事。其二，**载荷类型在每一跳都是 `serde_json::Value`**（`HostFn`、`Realm::emit`、`aura_booth::Handler`），CBOR 字节串过不去，只能被重新拼成 base64 —— 实测 4568 B 的 CBOR 在那个接缝变成 6168 B，与紧凑 JSON（6182 B）相比没有优势。
+两个代价现在是具体的，而不是假设的。其一，**模型里没有常驻摊位的位置**：让 gravity 服务一个安装的全部用户，需要一个进程多路复用多轮，而当前的生命周期规则直接禁止此事。其二，**载荷类型当时在每一跳都是 `serde_json::Value`**（`HostFn`、`Realm::emit`、`aura_booth::Handler`），CBOR 字节串过不去，只能被重新拼成 base64 —— 实测 4568 B 的 CBOR 在那个接缝变成 6168 B，与紧凑 JSON（6182 B）相比没有优势。两个代价都已由本记录与 ADR-0009 处理。
 
 ## 现在的形状
 
@@ -55,7 +55,7 @@ flowchart TB
   G --> T
   T -- "accrete 帧（JSON 字符串）" --> G
   G -- "发出的帧" --> BRIDGE
-  BRIDGE -- "Value（字节被拼成 base64）" --> DEC
+  BRIDGE -- "Value（guest 形状的边界，ADR-0009）" --> DEC
   BRIDGE --> DISP
 
   classDef seam fill:#3a2020,stroke:#c05050,color:#f0d0d0
@@ -80,7 +80,7 @@ flowchart TB
 
 4. **协议不携带任何丢弃策略。** 帧可靠、按序送达；没有合并、没有优先级、没有"哪些操作可丢"的规则、没有队列状态机。唯一保留的是一条几何约束：单帧大小封顶 —— 因为无上界的帧会让它自己那条连接阻塞整整一个发送时长。发出频率由生产方决定，传输层不替它做判断。
 
-5. **载荷类型属于接口的一部分。** 一个能不重新拼写就搬运字节的载体，才是这条改造的要义；`Value` 型边界（`Handler`、`Realm::emit`）暂时保留，并作为已知接缝记录下来，而不是用 `$cbor` 悄悄绕过去。
+5. **载荷类型属于接口的一部分，而且已经定案**（ADR-0009）：平面自己拥有的每一跳都携带 `Payload`（建立在 `ciborium::Value` 之上）——`Realm::emit`、`mq::append`、`ToolCall.args`——CBOR 字节串不再被重新拼写。仍然收 `serde_json::Value` 的那四处边界（`Handler`、`HostFn`、`aura_booth::Handler`）是**裁决**而不是欠账：它们的消费方本来就是 guest 那门 JSON 形状的语言，转过去只是把拼写往后挪一帧，什么也删不掉。
 
 ## 提议的形状
 
@@ -98,7 +98,7 @@ flowchart TB
   end
 
   subgraph AURA["aura —— 分发（本记录不动）"]
-    DISP["Handler = Fn(&Ctx, Value)<br/>已知接缝：字节被拼回 base64"]
+    DISP["Handler = Fn(&Ctx, Value)<br/>guest 形状的边界：已裁决，ADR-0009"]
     RUST["Body::Rust 摊位（进程内）"]
   end
 
@@ -145,7 +145,7 @@ flowchart TB
 - **摊位的部署形态变成被选择的，而不是被暗示的。** 同一个 gravity 构建，既可作为每轮子进程运行（如今天），也可作为常驻服务运行；摊位代码不变，因为它本来就不拥有自己的生命周期。
 - **guest 的停止信号必须变成一帧。** 今天是关闭的描述符。在租约载体下没有描述符可关，所以协议需要一个能携带的"停" —— 代价很小，但这是协议改动，必须在常驻载体出现之前完成，而不是之后。
 - **每用户连接成为隔离机制，于是任何设计都不得假设共享一条流。** 把所有用户排到一条连接上的设计，无法靠后来的调度补救，只能不发生。
-- **`Value` 接缝现在带着一个数字被写下来**（4568 B 的 CBOR 在 realm 接缝到达时是 6168 B 的 base64-in-JSON）。它会一直存在，直到分发载荷类型改变；那项改动不属于本记录，也不会因为推迟而变小。
+- **`Value` 接缝成了一个带数字的裁决，而不是欠账**（4568 B 的 CBOR 在 realm 接缝到达时是 6168 B 的 base64-in-JSON）。ADR-0009 把平面自己的每一跳换成了 `Payload`，并刻意保留了四处面向 guest 的边界 —— python dict 或 steel 值本来就是 JSON 形状，拼写就停在 guest 开始的地方。数字仍然成立：它是那几跳之所以改变的理由，而不再是每一跳都在付出的代价。
 - **常驻摊位把状态变成一个设计问题。** 每轮一进程时可以把任何东西留在内存里，因为它会死；常驻则不能。所以想服务多用户的摊位必须说明：哪些状态按轮、哪些按用户、哪些共享 —— 这是摊位层面的决定，本记录无法替它做。
 
 ## 勘误（2026-12-01）
@@ -154,7 +154,7 @@ flowchart TB
 
 - **guest 的停止信号现在是「一帧」。** 本记录要求这项改动「必须在常驻载体出现之前完成，而不是之后」：`Frame::Interrupt` / `Frame::Interrupted` 已于 2026-11-09 落地（`exec_carrier::an_interrupt_releases_the_wait_and_reaches_the_guest`）。下文不再有任何东西依赖被关闭的描述符。
 - **进程内的常驻已经存在。** `carrier::executor::Executor` / `SharedExecutor` 让一个已加载的摊位跨调用存活，并复用同一实例服务多个调用（各自的 bridge）。于是「模型里没有常驻摊位的位置」现在只对**传输**成立：摊位仍然只能被「本宿主 spawn 出来的子进程」触达。本记录要的那道缝因此比开头的措辞更窄 —— 是传输，不是常驻。
-- **载荷接缝未动。** §5 依然成立，它那个数字也依然成立。
+- **载荷接缝当时未动。** §5 与它那个数字当时都成立；ADR-0009 在 2026-12-08 关掉了它（见下方勘误）。
 
 剩余工作按本记录自身的裁决线切开，切法不是随意的：**C1 —— 传输接缝**（管道作为其中一个实现，于是套接字可以是第二个）、**C2 —— 套接字载体 + 租约生命周期**（共享之所以安全的前提；它是 C1 的一个实现）、**C3 —— 载荷类型**（改动面最宽：`HostFn`、`Realm::emit`、`Handler`、`aura_booth::Handler`；与 C1/C2 无关，且刻意放在最后）。
 
@@ -178,6 +178,14 @@ C2 的后一半落地了，而且没有动协议：租约是本侧给的承诺�
 同一机制的摊位那一端也进来了，而且是一个小例子而不是一个服务：`crates/runtime/examples/resident_booth.rs` 在套接字上 accept，并给**每条连接它自己的 guest**（`induction_guest::Guest::serve_stream`）—— 一连接一 guest 正是载体那次释放有意义的原因，因为状态跟着连接走。见证是 `socket_carrier::a_resident_booth_serves_a_second_connection_with_fresh_state`：`bump` 答 1，租约释放空闲连接，新连接上 `bump` 又答 1。进程级的计数器会答 2，看起来很健康，同时把一个客户端的状态漏进下一个。
 
 **调用进行中**对端变哑是调用方的问题，不是租约的问题，答案是一个截止时间：`Endpoint::Connect` 还带 `deadline`（语言键后面是 `EFFECTOR_CALL_DEADLINE_MS`；不设就一直等到调用方不再等）。两者量的是不同的东西，也刻意不是同一个数字 —— 租约是**两次调用之间**的归属，且在飞行中成立，正因为一轮可以思考几分钟、调用中的沉默不是故障；截止时间是某个调用方说过它会等多久。截止时间触发时关掉套接字、把连接标成过期，下一次调用重新拨号，因为一个活得比它的调用方更久的答案会落在已经错位的配对上面（`socket_carrier::a_call_that_outstays_its_deadline_is_refused_and_the_next_one_dials_again`）。
+
+## 勘误（2026-12-08）—— C3 关闭，以及本记录还剩什么
+
+载荷类型作为 [ADR-0009](0009-the-payload-is-cbor.zh-CN.md) 落地（Accepted 2026-12-07）：`effector_protocol::Payload` 建立在 `ciborium::Value` 之上，透明，提供 `from_json`/`to_json`/`encode`/`decode`，对字节串、非文本键与 tag 有具名拒绝。平面自己拥有的跳都携带它 —— aura 的 `Realm::emit` 与 `mq::append` 收 `Payload`，`ToolCall.args` 也是 —— 所以 §5 的接缝在它存在的地方已经闭合，剩下四处 `serde_json::Value` 边界是裁决而非欠账。
+
+见证：`payload::tests::a_relayed_payload_keeps_its_bytes`（编码 → 解码 → 编码逐字节相同）与 aura 的 `mq_okm::a_byte_payload_is_stored_as_bytes`（存储行的 `blob` 是字节变体，只有展示门才拼写它）。
+
+本记录剩下的只有一处词汇问题，且是刻意推迟的：部署仍把传输写在语言字段里（`induction-socket`），因为目前没有任何 mount 声明套接字传输 —— 把它拆出去的尝试记在上面 C1 的勘误里。
 
 ## 相关记录
 

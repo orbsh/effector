@@ -2,8 +2,7 @@
 
 > **Languages:** [English](0002-signed-register.md) (primary) · [中文](0002-signed-register.zh-CN.md)
 
-**Status:** Accepted (2026-10-29)。已落地：`Frame::Challenge` / 带签名的 `Frame::Register` /
-`Frame::Refused`、`effector keygen`、`effector register`、`private_key_path`。
+**Status:** Accepted (2026-10-29)；握手已被 [0003](0003-environment-model.md) §3 与 §11 取代，所以这一套在代码里一件都不剩：身份是拨号时的一个 token，连接本身就是授权。`Frame::Challenge`、带签名的 `Register`、`effector keygen`/`register`、`private_key_path` 都已删除；`Frame::Register` 只陈述节点的形状（alias、carriers、class、box），不陈述它是谁。
 **Date:** 2026-10-29
 
 ## Context
@@ -61,3 +60,8 @@
   不授予任何东西。
 - 未做：密钥轮换 = 吊销旧公钥、批准新公钥——没有带内的轮换帧，且已登记的公钥绝不会被静默替换
   （那是注册表的规矩，不是传输层的）。
+## 勘误（2026-12-08）—— 整套握手已退役
+
+ADR-0003 §11 在这里取代了身份模型，代码里已经不再有本记录的任何机件：没有 `Frame::Challenge`、没有签名、没有 nonce、没有 `effector keygen`、没有 `effector register`、也没有 `private_key_path`。身份是拨号时写进节点 **stdin** 的一个 token；连接本身就是授权，所以没有可写也可忘的逐调用校验，撤销也不需要机制 —— 关掉连接就是撤销。`Frame::Register` 只陈述形状（alias、carriers、class、box）。
+
+下面关于公钥审批与密钥轮换的后果要按这条读：节点被接纳是因为 token 与它存的**摘要**匹配，而不是有人批准了公钥；轮换就是重新铸一个 token —— 旧的在下一次拨号时不再匹配，而每个 alias 只允许一条活连接，所以泄露出去的 token 的窗口是一条连接，不是一辈子（ADR-0003 §11，以及 `crates/protocol/src/lib.rs` 里 `Frame::Register` 自己的注释）。

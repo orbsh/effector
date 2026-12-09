@@ -2,8 +2,7 @@
 
 > **Languages:** [English](0002-signed-register.md) (primary) · [中文](0002-signed-register.zh-CN.md)
 
-**Status:** Accepted (2026-10-29). Landed: `Frame::Challenge` / signed `Frame::Register` /
-`Frame::Refused`, `effector keygen`, `effector register`, `private_key_path`.
+**Status:** Accepted (2026-10-29); the handshake is superseded by [0003](0003-environment-model.md) §3 and §11, so none of it is in the tree: identity is one token at the DIAL and the connection is the authority. `Frame::Challenge`, the signed `Register`, `effector keygen`/`register` and `private_key_path` are gone; `Frame::Register` states the node's shape (alias, carriers, class, box) and nothing about who it is.
 **Date:** 2026-10-29
 
 ## Context
@@ -76,3 +75,8 @@ Details that are part of the decision, not implementation slack:
 - Owed: key rotation is "revoke the old key, approve the new one" — there is no in-band
   rotation frame, and an enrolled key is never silently replaced (that is a registry rule, not
   a transport one).
+## Errata (2026-12-08) — the whole handshake retired
+
+ADR-0003 §11 replaced identity here, and the tree no longer carries any of this record's machinery: there is no `Frame::Challenge`, no signature, no nonce, no `effector keygen`, no `effector register` and no `private_key_path`. Identity is one token written to the node's **stdin** at the dial; the connection IS the authority, so there is no per-call check to write or forget, and revocation needs no mechanism — closing the connection is the revocation. `Frame::Register` states shape only (alias, carriers, class, box).
+
+The consequences below about key approval and rotation read against this: a node is admitted because a token matched its stored DIGEST, not because a human approved a public key, and rotation is re-minting the token — the old one stops matching on the next dial, and one live connection per alias means a leaked token's window is a connection rather than a lifetime (ADR-0003 §11, `Frame::Register`'s own comment in `crates/protocol/src/lib.rs`).

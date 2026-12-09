@@ -69,7 +69,7 @@ struct ResourceReq {
 ## 后果
 
 - **realm 持有 job 行。** Job 先是数据，然后才是工作：可查、可重试、可重放 —— 把 spawn spec 塞在分发层里的做法从来给不了这些。行是 `(id, attempt, state)` 加 Job 文档，与 k10r 已有的 run 表同形。
-- **摊位只多一个动词。** `ctx.plan(job)`（动词名仍待定）提交并返回一个流句柄；结果走 induction-guest 已有的 iterate 面（`IterateStart`/`Next`/`Dispose`），不引入新的流概念。
+- **摊位只多一个动词。** `ctx.dispatch(job)` —— 它最终定下的名字（aura ADR-0056；本记录当时把它留空）—— 提交并返回一个流句柄；结果走 induction-guest 已有的 iterate 面（`IterateStart`/`Next`/`Dispose`），不引入新的流概念。
 - **`Body::Script` 的 spawn spec 要搬出分发层。** 本记录不执行这次搬迁；它只是指出 `language`、`entry`、`code` 属于 Job，于是搬迁有了目的地。
 - **图语言是载体，不是这个类型的依赖。** 图和其它程序一样进来 —— 作为某个摊位的 body，由 op 指名的类型声明 —— 于是这个信封没有任何变体需要学会"图是什么"。
 - **编译进宿主的 `Body::Rust` 变成一个带代价的选择。** 以 Job 形态发布的 body 可以不重编译平台就改变；编译进去的不能。本记录不禁止编译形态 —— 只是把它从"唯一办法"降为"例外"。

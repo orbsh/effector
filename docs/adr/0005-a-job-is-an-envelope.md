@@ -69,7 +69,7 @@ struct ResourceReq {
 ## Consequences
 
 - **The realm holds job rows.** A job is data before it is work: it can be inspected, retried, and replayed, which the spawn-spec-in-dispatch arrangement could never be. The row is `(id, attempt, state)` plus the job document — the same shape as the run table k10r already keeps.
-- **A booth gains exactly one new verb.** `ctx.plan(job)` (name of the verb still open) submits and returns a stream handle; the results arrive over the iterate surface induction-guest already has (`IterateStart`/`Next`/`Dispose`), so no new streaming concept is introduced.
+- **A booth gains exactly one new verb.** `ctx.dispatch(job)` — the name it settled on (aura ADR-0056; this record left it open) — submits and returns a stream handle; the results arrive over the iterate surface induction-guest already has (`IterateStart`/`Next`/`Dispose`), so no new streaming concept is introduced.
 - **`Body::Script`'s spawn spec moves out of dispatch.** This record does not perform that move; it states that a job is where `language`, `entry` and `code` belong, so the move has a destination.
 - **A graph language is a carrier, not a dependency of this type.** A graph reaches the platform the way every other program does — as a booth's body, declared by the type the op addresses — so no variant of this envelope has to learn what a graph is.
 - **An attachment is bytes, not text.** On CBOR it is a byte string (one header, not one integer per byte); on JSON it is a number array (the only spelling JSON has). A leg that changes codec mid-flight still lands, because the reader accepts either form.
