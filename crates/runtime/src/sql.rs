@@ -161,6 +161,9 @@ fn cell(row: &Row, at: usize) -> Result<Value> {
             use base64::Engine as _;
             json!(base64::engine::general_purpose::STANDARD.encode(v))
         }),
+        // `numeric` has no reader in `postgres-types` at all (the crate ships no NUMERIC codec), so a
+        // `numeric` column is refused BY NAME with the cast that works — see `cell`. Not a decision
+        // this node made: `f64` would round money, and there is nothing else here to read it into.
         ref other => bail!(
             "sql: column `{}` has type `{other}`, which this node has no mapping for — cast it in the \
              statement (e.g. `…::text`) and the row will carry it",
@@ -422,6 +425,55 @@ mod tests {
         .expect("count");
         let counted: Value = serde_json::from_str(&counted).expect("json");
         assert_eq!(counted["rows"][0]["n"], json!(2));
+
+        // The types a row most often carries, each answered as the JSON value that does not lie:
+        // jsonb as the document, a boolean as a boolean, a float as a float, bytea as base64, and a
+        // timestamp as RFC 3339.
+        let typed = query(
+            &spec(Mode::ReadOnly),
+            &material(Some(&dsn)),
+            "select '{\"a\":1}'::jsonb as doc, true as flag, 2.5::float8 as ratio, \
+             'x'::bytea as blob, now() at time zone 'UTC' as at",
+            &[],
+            None,
+        )
+        .expect("a typed row");
+        let typed: Value = serde_json::from_str(&typed).expect("json");
+        let row = &typed["rows"][0];
+        assert_eq!(row["doc"]["a"], json!(1));
+        assert_eq!(row["flag"], json!(true));
+        assert_eq!(row["ratio"], json!(2.5));
+        assert_eq!(row["blob"], json!("eA=="), "one byte, base64");
+        assert!(row["at"].is_string(), "{row}");
+
+        // A type with no mapping is refused BY NAME, with the cast that works — never a silent null,
+        // which would read as an empty column. `numeric` is the one that will come up first (money),
+        // and it is not this node's choice: `postgres-types` ships no NUMERIC codec at all.
+        for statement in ["select 1.25::numeric as price", "select '127.0.0.1'::inet as ip"] {
+            let unmapped = query(
+                &spec(Mode::ReadOnly),
+                &material(Some(&dsn)),
+                statement,
+                &[],
+                None,
+            )
+            .unwrap_err();
+            let chain = format!("{unmapped:#}");
+            assert!(chain.contains("no mapping"), "{statement}: {chain}");
+            assert!(chain.contains("::text"), "the way out is named: {chain}");
+        }
+
+        // And the documented way out works, which is the only reason the refusal is acceptable.
+        let cast = query(
+            &spec(Mode::ReadOnly),
+            &material(Some(&dsn)),
+            "select 1.25::numeric::text as price",
+            &[],
+            None,
+        )
+        .expect("the cast the refusal names does work");
+        let cast: Value = serde_json::from_str(&cast).expect("json");
+        assert_eq!(cast["rows"][0]["price"], json!("1.25"));
 
         query(
             &spec(Mode::ReadWrite),
