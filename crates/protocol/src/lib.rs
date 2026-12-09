@@ -636,6 +636,50 @@ pub mod resource {
             _ => bail!("a credential must be `access_key:secret_key[:region]`, got {credential:?}"),
         }
     }
+
+    /// What a `sql` credential is: a PostgreSQL DSN naming a REMOTE server.
+    ///
+    /// Two shapes are refused here, and both would otherwise look like success and fail at the first
+    /// statement. A scheme that is not PostgreSQL — MySQL is a different wire, refused as a kind
+    /// already, and this is the same refusal one door earlier. And a DSN with no HOST
+    /// (`postgres:///db`, a unix socket): this venue reaches remote databases only, because a local
+    /// one is a mount whose file and CPU share belong to the node, not to a grant (aura ADR-0062).
+    ///
+    /// Nothing else is parsed. The DSN carries its own options (`sslmode`, `connect_timeout`, a
+    /// database name), the driver is the one that understands them, and a door that tried to
+    /// understand more than the two facts it needs would start disagreeing with it.
+    pub fn sql_credential(dsn: &str) -> Result<&str> {
+        let rest = dsn
+            .strip_prefix("postgres://")
+            .or_else(|| dsn.strip_prefix("postgresql://"))
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "a `sql` credential is a `postgres://user:password@host:port/db` DSN; \
+                     `{dsn}` is not one (MySQL is a different wire, and this venue does not speak it)"
+                )
+            })?;
+        let (authority, path) = rest
+            .split_once('/')
+            .ok_or_else(|| anyhow::anyhow!("`{dsn}` names no database"))?;
+        // `user@` is optional and the host is what is left; a port only counts when it is all digits,
+        // so an IPv6 literal in brackets survives the split.
+        let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+        let host = match host.rsplit_once(':') {
+            Some((head, port)) if !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()) => head,
+            _ => host,
+        };
+        if host.is_empty() {
+            bail!(
+                "`{dsn}` names no host: this venue serves REMOTE databases only, and a DSN with no \
+                 host is a unix socket — a local database is a mount, not a grant"
+            );
+        }
+        let database = path.split(['?', '/']).next().unwrap_or_default();
+        if database.is_empty() {
+            bail!("`{dsn}` names no database");
+        }
+        Ok(dsn)
+    }
 }
 
 #[cfg(test)]
@@ -686,5 +730,44 @@ mod tests {
                 "`{refused}` must not be a kind"
             );
         }
+    }
+
+    /// A DSN is checked for the two facts a door needs, not for the options the driver owns.
+    #[test]
+    fn a_sql_credential_is_a_postgres_dsn_with_a_host() {
+        for accepted in [
+            "postgres://aura@127.0.0.1:55432/postgres",
+            "postgresql://u:p@db.example.com/app?sslmode=require",
+            "postgres://user@[::1]:5432/app",
+            "postgres://host/app",
+        ] {
+            assert!(
+                resource::sql_credential(accepted).is_ok(),
+                "`{accepted}` must pass"
+            );
+        }
+        // MySQL is another wire — refused one door earlier than the kind list, with a sentence that
+        // says which protocol this venue does speak.
+        let mysql = resource::sql_credential("mysql://u:p@host/db")
+            .unwrap_err()
+            .to_string();
+        assert!(mysql.contains("not one"), "{mysql}");
+        // No host means a unix socket: a local database is a mount, and this venue does not mount.
+        for refused in [
+            "postgres:///app",
+            "postgres://user:pw@/app",
+            "postgres://host/",
+            "postgres://host",
+            "not a dsn",
+        ] {
+            assert!(
+                resource::sql_credential(refused).is_err(),
+                "`{refused}` must be refused"
+            );
+        }
+        let local = resource::sql_credential("postgres:///app")
+            .unwrap_err()
+            .to_string();
+        assert!(local.contains("REMOTE"), "{local}");
     }
 }
