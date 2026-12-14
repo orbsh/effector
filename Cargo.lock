@@ -665,7 +665,7 @@ dependencies = [
 
 [[package]]
 name = "effector-config"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -673,14 +673,14 @@ dependencies = [
 
 [[package]]
 name = "effector-launcher"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "effector-protocol"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "ciborium",
@@ -692,7 +692,7 @@ dependencies = [
 
 [[package]]
 name = "effector-runtime"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2011,8 +2011,8 @@ dependencies = [
 
 [[package]]
 name = "okm-async"
-version = "0.1.0"
-source = "git+https://github.com/orbsh/okm?branch=main#2b75d1f0308ab9fc36955a6a1fb12c27f8a16880"
+version = "0.3.0"
+source = "git+https://github.com/orbsh/okm?branch=main#24dc5d171bf1f5ef1b3fc5a60a157dfe63b35ae7"
 dependencies = [
  "okm-core",
  "okm-wire",
@@ -2022,8 +2022,8 @@ dependencies = [
 
 [[package]]
 name = "okm-core"
-version = "0.1.0"
-source = "git+https://github.com/orbsh/okm?branch=main#2b75d1f0308ab9fc36955a6a1fb12c27f8a16880"
+version = "0.3.0"
+source = "git+https://github.com/orbsh/okm?branch=main#24dc5d171bf1f5ef1b3fc5a60a157dfe63b35ae7"
 dependencies = [
  "getrandom 0.3.4",
  "okm-derive",
@@ -2039,8 +2039,8 @@ dependencies = [
 
 [[package]]
 name = "okm-derive"
-version = "0.1.0"
-source = "git+https://github.com/orbsh/okm?branch=main#2b75d1f0308ab9fc36955a6a1fb12c27f8a16880"
+version = "0.3.0"
+source = "git+https://github.com/orbsh/okm?branch=main#24dc5d171bf1f5ef1b3fc5a60a157dfe63b35ae7"
 dependencies = [
  "prettyplease",
  "proc-macro2",
@@ -2050,8 +2050,8 @@ dependencies = [
 
 [[package]]
 name = "okm-entry"
-version = "0.1.0"
-source = "git+https://github.com/orbsh/okm?branch=main#2b75d1f0308ab9fc36955a6a1fb12c27f8a16880"
+version = "0.3.0"
+source = "git+https://github.com/orbsh/okm?branch=main#24dc5d171bf1f5ef1b3fc5a60a157dfe63b35ae7"
 dependencies = [
  "okm-async",
  "okm-core",
@@ -2060,8 +2060,8 @@ dependencies = [
 
 [[package]]
 name = "okm-python"
-version = "0.1.0"
-source = "git+https://github.com/orbsh/okm?branch=main#2b75d1f0308ab9fc36955a6a1fb12c27f8a16880"
+version = "0.3.0"
+source = "git+https://github.com/orbsh/okm?branch=main#24dc5d171bf1f5ef1b3fc5a60a157dfe63b35ae7"
 dependencies = [
  "okm-async",
  "okm-core",
@@ -2075,16 +2075,16 @@ dependencies = [
 
 [[package]]
 name = "okm-query"
-version = "0.1.0"
-source = "git+https://github.com/orbsh/okm?branch=main#2b75d1f0308ab9fc36955a6a1fb12c27f8a16880"
+version = "0.3.0"
+source = "git+https://github.com/orbsh/okm?branch=main#24dc5d171bf1f5ef1b3fc5a60a157dfe63b35ae7"
 dependencies = [
  "okm-core",
 ]
 
 [[package]]
 name = "okm-steel"
-version = "0.1.0"
-source = "git+https://github.com/orbsh/okm?branch=main#2b75d1f0308ab9fc36955a6a1fb12c27f8a16880"
+version = "0.3.0"
+source = "git+https://github.com/orbsh/okm?branch=main#24dc5d171bf1f5ef1b3fc5a60a157dfe63b35ae7"
 dependencies = [
  "im-rc",
  "okm-core",
@@ -2097,16 +2097,16 @@ dependencies = [
 
 [[package]]
 name = "okm-value"
-version = "0.1.0"
-source = "git+https://github.com/orbsh/okm?branch=main#2b75d1f0308ab9fc36955a6a1fb12c27f8a16880"
+version = "0.3.0"
+source = "git+https://github.com/orbsh/okm?branch=main#24dc5d171bf1f5ef1b3fc5a60a157dfe63b35ae7"
 dependencies = [
  "indexmap 2.14.2",
 ]
 
 [[package]]
 name = "okm-wire"
-version = "0.1.0"
-source = "git+https://github.com/orbsh/okm?branch=main#2b75d1f0308ab9fc36955a6a1fb12c27f8a16880"
+version = "0.3.0"
+source = "git+https://github.com/orbsh/okm?branch=main#24dc5d171bf1f5ef1b3fc5a60a157dfe63b35ae7"
 
 [[package]]
 name = "once_cell"
