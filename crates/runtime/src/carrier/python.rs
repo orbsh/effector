@@ -162,6 +162,19 @@ fn load_module<'py>(
         Some(&globals),
     )
     .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("okm schema DSL: {e}")))?;
+    // ADR-0091: the schema assembler is Rust (okm-entry); this host has no okm
+    // extension module, so bind the hook the injected DSL calls.
+    let assemble = PyCFunction::new_closure(
+        py,
+        None,
+        None,
+        |a: &Bound<'_, pyo3::types::PyTuple>, _kw: Option<&Bound<'_, pyo3::types::PyDict>>| {
+            let text: String = a.get_item(0)?.extract()?;
+            okm::pyo3_impl::assemble_entry_json(&text)
+                .map_err(pyo3::exceptions::PyValueError::new_err)
+        },
+    )?;
+    globals.set_item("_okm_assemble_entry", assemble)?;
 
     // ADR-0034 consumer wrapper: `ctx_iterate` turns the three ctx.iterate
     // host methods (ctx.iterate.start/next/dispose, bound right after the

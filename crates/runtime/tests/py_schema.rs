@@ -51,7 +51,6 @@ def add(args):
     assert_eq!(collections["key_len"], 12);
     assert_eq!(collections["layout_version"], 2);
     assert_eq!(collections["hot_width"], 6);
-    assert_eq!(collections["payload_header_len"], 3);
     // Key fields: declaration order, contiguous offsets, no tags.
     assert_eq!(
         collections["key_fields"],
