@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::ffi::CString;
 
 /// Adapter: the bridge's four byte-level closures (host-owned engine,
-/// ADR-0037 4.16a) behind okm-python's `Engine` trait. The trait's
+/// ADR-0037 4.16a) behind okm-py's `Engine` trait. The trait's
 /// signature is byte-for-byte the closure shapes — this arm exists to
 /// satisfy the trait, no translation happens. The engine handle never
 /// crosses a seam back: `Collection::with_store` runs HERE, under the
@@ -151,7 +151,7 @@ fn load_module<'py>(
     module.add("ctx_on_alias", on_alias)?;
 
     // ---- Schema-declaration decorators (ADR-0026 §4) ----
-    // The DSL lives in okm (okm-python's OKM_SCHEMA_PY — one source, every
+    // The DSL lives in okm (okm-py's OKM_SCHEMA_PY — one source, every
     // host injects the same module): exec it into the booth's module
     // namespace so `@KeyEncode` / `@DocumentEncode` / `@ok_*` resolve.
     let globals = module.dict();

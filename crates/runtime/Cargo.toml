@@ -46,7 +46,7 @@ futures-util = "0.3"
 steel-core = { version = "0.7", optional = true }
 im-rc = { version = "15.1.0", optional = true }
 pyo3 = { version = "0.29", optional = true, features = ["auto-initialize"] }
-okm-python = { git = "https://github.com/orbsh/okm", branch = "main", default-features = false, optional = true }
+okm-py = { git = "https://github.com/orbsh/okm", branch = "main", default-features = false, optional = true }
 okm-steel = { git = "https://github.com/orbsh/okm", branch = "main", optional = true }
 # score (ADR-0007): the graph language whose steps a host answers. A Rust library,
 # so a score booth costs no process; pinned by Cargo.lock like every other library.
@@ -61,7 +61,7 @@ ciborium = { version = "0.2" }
 [features]
 default = ["steel"]
 steel = ["dep:steel-core", "dep:im-rc", "dep:okm-steel"]
-python = ["dep:pyo3", "dep:okm-python"]
+python = ["dep:pyo3", "dep:okm-py"]
 # (the nushell PTY feature retired per ADR-0035 §6 — nu rides the induction
 # carrier's fifo adapter, which needs no feature gate: spawn + pipes only.)
 

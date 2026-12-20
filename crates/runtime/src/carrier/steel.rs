@@ -9,7 +9,7 @@ use steel::SteelVal;
 
 /// Adapter: the bridge's four byte-level closures (host-owned engine,
 /// ADR-0037 4.16a) behind okm-steel's `Engine` trait (re-exported from
-/// okm-entry — the single source shared with okm-python). The trait's
+/// okm-entry — the single source shared with okm-py). The trait's
 /// signature is byte-for-byte the closure shapes — this arm exists to
 /// satisfy the trait, no translation happens.
 struct ClosureEngine(std::sync::Arc<super::StorageEngineFns>);
