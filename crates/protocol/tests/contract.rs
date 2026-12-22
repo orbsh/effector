@@ -156,12 +156,12 @@ fn a_dispatch_carries_the_envelope_whole() {
     // claim, and the caller does not name whose state the results become).
     let job = serde_json::json!({ "id": "j1", "booth": "someone/else", "ops": [] });
     let op = effector_protocol::HostOp::Dispatch { job: job.clone() };
+    let serialized = serde_json::to_string(&op).unwrap();
     assert_eq!(
-        serde_json::to_string(&op).unwrap(),
-        r#"{"op":"dispatch","job":{"booth":"someone/else","id":"j1","ops":[]}}"#
+        serde_json::from_str::<serde_json::Value>(&serialized).unwrap(),
+        serde_json::json!({"op": "dispatch", "job": {"id": "j1", "booth": "someone/else", "ops": []}})
     );
-    let back: effector_protocol::HostOp =
-        serde_json::from_str(&serde_json::to_string(&op).unwrap()).unwrap();
+    let back: effector_protocol::HostOp = serde_json::from_str(&serialized).unwrap();
     assert!(matches!(&back, effector_protocol::HostOp::Dispatch { job: j } if *j == job));
 }
 
