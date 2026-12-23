@@ -19,9 +19,9 @@ acc 的原生值（`acc::Value`：`Null`、`Bool`、`Int(i64)`、`Uint(u64)`、`
 
 **裁决 —— `Payload` 是 `acc::Value`，用 acc 的 variant 层编码（不带帧头）。过一个平面只有一个值模型，控制帧直接内联携带它，JSON 拼写留给边界。**
 
-1. **`effector_protocol::Payload` 包 `acc::Value`。** 逐跳编码是 acc 的通用值层（一个不带帧头的 variant 值：类型半字节与载荷长度在头字节里；帧或存储自己拥有定帧）。`ciborium` 退出 `effector-protocol`；runtime 与 induction/exec 管道的 guest 帧编码（`json | cbor`）不变，因为那些编解码器在载体边界编的是 guest 的 JSON 形状值，从不直接编这棵树。`from_json` 保持今天的数字映射（放得进 i64 的数字成为 `Int`，否则 `Uint`），所以等价 payload 落出的行字节一致。
+1. **`effector_protocol::Payload` 包 `acc::Value`。** 逐跳编码是 acc 的通用值层（一个不带帧头的 variant 值：类型半字节与载荷长度在头字节里；帧或存储自己拥有定帧）。`ciborium` 退出 `effector-protocol`；runtime 与 induction/exec 管道的 guest 帧编码（`json | cbor`）不变，因为那些编解码器在载体边界编的是 guest 的 JSON 形状值，从不直接编这棵树。`from_json` 保持今天的数字映射（放得进 i64 的数字成为 `Int`，否则 `Uint`），所以等价 payload 落出的行字节一致。serde 实现直接遍历 `acc::Value`（visitor，不经中间 `serde_json::Value` 树），JSON 文本与 acc 二进制两条边都不再建树。
 2. **重新编码、不重新拼写（ADR-0009 §1）照旧。** 解码后再编码逐字节还原；map 插入顺序、有/无符号（`Int` 与 `Uint`）、字节串都保留；非有限浮点与重复 map 键在编码期拒绝。JSON 投影是严格的（ADR-0009 §2）：字节串、非有限浮点、非文本键没有 JSON 拼写，按名拒绝；展示拼写（`$bytes` 下 base64）只用于展示。
-3. **控制帧把 payload 作为动态值内联携带。** `ToolCall.args`、`HostOp::Emit` 的 data 以及其他 payload 字段是 acc 帧文档里的 variant 值——不是字节串包装的编码——因此没有内层信封、没有内层版本字节，读者不解嵌套块就能遍历帧的 payload 字段。`FRAME_ACC_VERSION` 1 → 2；握手规则不变（不匹配或旧对端回落到 JSON 文本）。
+3. **控制帧把 payload 作为动态值内联携带。** `ToolCall.args`、`HostOp::Emit` 的 data 以及其他 payload 字段是 acc 帧文档里的 variant 值——不是字节串包装的编码——因此没有内层信封、没有内层版本字节，读者不解嵌套块就能遍历帧的 payload 字段。`FRAME_ACC_VERSION` 1 → 2；后来帧内其余值字段（`HostOp` 的 args/instruction/job、`HostResult`/`ToolResult` 的 outcome）也改为 `Payload`，帧内不再有 `serde_json::Value` 字段，版本升到 3。握手规则不变（不匹配或旧对端回落到 JSON 文本）。
 4. **JSON 文本帧把 payload 作为严格的 JSON 投影携带。** JSON 文本帧通过同一份严格 JSON 视图序列化 payload；带字节串的 payload 走不了 JSON 文本链路，按名拒绝（由 acc 链路携带）。这是滚动窗口的降级，不是有损拼写。
 5. **acc 无需改动线上文法或接口。** 原生 variant 编解码已经通过 `acc::encode_value_with_spec` / `acc::decode_value_with_spec` 配 `Spec::Variant` 公开（不带帧头）；严格的 JSON 边界投影留在 `Payload` 的 `to_json` / `from_json`，边界拒绝规则本来就在那里——acc 自己的 JSON 交换带 `acc:` 约定，不是线上边界。acc 的线上文法不变。
 6. **variant 层的类型集合原样不动。** 不引入 tag、非文本 map 键、超出 i64/u64 的整数、不定长形态。四条拒绝及理由是本记录的组成部分；类型半字节 10..15 留给将来的格式决定，不是用来把 CBOR 的惯例补进开放值的。
@@ -35,18 +35,18 @@ acc 的原生值（`acc::Value`：`Null`、`Bool`、`Int(i64)`、`Uint(u64)`、`
 
 ## 后果
 
-- `effector-protocol` 去掉 `ciborium`；`Payload` 是 `acc::Value`，编解码走 variant 层。aura 的 `value.rs` 把 `acc::Value` 映射进 okm 的 `Variant`（一次转换，与今天相同）；等价 payload 落出的行字节不变，因为行的开放半区本来就是 acc 的 variant 段。
-- acc 与 okm 都不 bump `VERSION`；只有 `FRAME_ACC_VERSION`（1 → 2）和控制链路的 JSON 视图变化。
+- `effector-protocol` 去掉 `ciborium`；`Payload` 是 `acc::Value`，编解码走 variant 层。aura 的 `value.rs` 把 payload 直接交给 okm 的 `Variant` 包装（okm 的 `Variant` 现在直接包 `acc::Value`，`payload_to_dyn` 只是一次 `from_acc` 克隆，不再逐臂重建）；等价 payload 落出的行字节不变，因为行的开放半区本来就是 acc 的 variant 段。
+- acc 与 okm 都不 bump `VERSION`；只有 `FRAME_ACC_VERSION`（1 → 2，随后因其余值字段改型 2 → 3）和控制链路的 JSON 视图变化。
 - ADR-0009 的原则保留；它的值类型被本记录取代。ADR-0010 §2 被决定 3 取代，§4 的 bump 规则已经覆盖 1 → 2。
 - 动态/类型化的桥是一棵树：摊位用 acc JSON 描述符声明的 schema 能把 payload 编码成声明格，值模型同一。aura ADR-0063（payload 保持动态；没有事件 schema 注册表）不变。
-- 随代码落地的见证：含 bytes 与混类型 map 的 variant 往返逐字节一致；带字节串的 payload 在 acc 编解码器的控制链路上存活、在 JSON 文本编解码器上按名拒绝；aura 的 MQ 行仍把 bytes 存为 `Variant::Bytes`；`FRAME_ACC_VERSION` 2 下 remote-effector 往返与二进制握手测试通过。
+- 随代码落地的见证：含 bytes 与混类型 map 的 variant 往返逐字节一致；带字节串的 payload 在 acc 编解码器的控制链路上存活、在 JSON 文本编解码器上按名拒绝；aura 的 MQ 行仍把 bytes 存为 `Variant::Bytes`；`FRAME_ACC_VERSION` 3 下 remote-effector 往返与二进制握手测试通过。
 
 ## 落地（2026-12-23）
 
 - `effector-protocol`（`payload.rs`）：`Payload(acc::Value)`；通过 `acc::encode_value_with_spec` / `decode_value_with_spec` 配 `Spec::Variant` 编解码；严格 `to_json` / `from_json` 与展示拼写；serde `Serialize`/`Deserialize` 走严格 JSON 投影；`ciborium` 移到 dev-dependency。
-- `effector-protocol`（`frame_acc.rs`）：payload 作为一个 variant 值内联写入（`TypedCell for acc::Value`），`FRAME_ACC_VERSION = 2`；每个帧变体往返通过，bytes 与顺序见证通过。
-- aura（`crates/realm`）：`value.rs::payload_to_dyn` 把 `acc::Value` 映射进 okm 的 `Variant`；`events.rs` / `mq.rs` 构造并存放 acc 值；`mq_okm::a_byte_payload_is_stored_as_bytes` 保持通过；`aura-engine` 的 remote-effector 往返在 `FRAME_ACC_VERSION` 2 的 acc 编解码器上通过。
-- prism 与 gravity 的 lock 跟随 effector `f9fe357` 与 aura `67cf79f`；workspace 测试通过。
+- `effector-protocol`（`frame_acc.rs`）：payload 作为一个 variant 值内联写入（`TypedCell for acc::Value`），`FRAME_ACC_VERSION = 3`；每个帧变体往返通过，bytes 与顺序见证通过。帧内其余值字段（`HostOp` 的 args/instruction/job、`HostResult`/`ToolResult` 的 outcome）也改为 `Payload`，JSON 帧序列化与 acc 帧编解码看到同一份严格投影。
+- aura（`crates/realm`）：`value.rs::payload_to_dyn` 把 payload 包成 okm 的 `Variant`（包装对 `acc::Value` 透明）；`events.rs` / `mq.rs` 构造并存放 acc 值；`mq_okm::a_byte_payload_is_stored_as_bytes` 保持通过；`aura-engine` 的 remote-effector 往返在 `FRAME_ACC_VERSION` 3 的 acc 编解码器上通过。
+- okm 的 `Variant` 直接包 `acc::Value`，存储把 payload 交给 acc 时不再重建树；prism 与 gravity 的 lock 跟随 effector `d548c36` 与 aura `3bbe6ac`；workspace 测试通过。
 
 ## 相关记录
 

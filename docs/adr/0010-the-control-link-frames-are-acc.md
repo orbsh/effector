@@ -2,7 +2,7 @@
 
 > **Languages:** [English](0010-the-control-link-frames-are-acc.md) (primary) · [中文](0010-the-control-link-frames-are-acc.zh-CN.md)
 
-**Status:** Accepted (2026-12-23). Extends ADR-0009 to the frame layer: the payload was already CBOR, the envelope around it was still JSON text. §2 (the payload as a CBOR byte string inside the frame) is superseded by [ADR-0011](0011-the-payload-is-an-acc-value.md) (2026-12-23), which carries the payload inline as a variant value and bumps `FRAME_ACC_VERSION` to 2.
+**Status:** Accepted (2026-12-23). Extends ADR-0009 to the frame layer: the payload was already CBOR, the envelope around it was still JSON text. §2 (the payload as a CBOR byte string inside the frame) is superseded by [ADR-0011](0011-the-payload-is-an-acc-value.md) (2026-12-23), which carries the payload inline as a variant value and bumps `FRAME_ACC_VERSION` to 2 (now 3 after the remaining frame value fields became `Payload`, see ADR-0011's follow-up).
 **Date:** 2026-12-23
 
 ## Context
@@ -15,7 +15,7 @@ ADR-0009 settled the payload at the hops (`Payload` over `ciborium::Value`); it 
 
 1. **The control link's frames are acc documents on binary WebSocket messages.** `Frame` and every type it reaches derive the acc declared layout (`AccWire`); one binary message is one acc frame (`VERSION` byte + value). A JSON text message remains the JSON encoding of the same `Frame` and is accepted in both directions at any time.
 
-2. **The dynamic payload keeps CBOR; it rides as an acc bytes cell.** `Payload` encodes its CBOR wire bytes (`Payload::encode`) into one acc byte string and decodes them back (`Payload::decode`): ADR-0009's byte stability and map order are preserved, tags and byte strings survive, and the payload is never re-spelled. `serde_json::Value` fields (`HostOp` args, `instruction`, `job`, `HostResult`/`ToolResult` outcomes) ride acc's variant layer.
+2. **The dynamic payload keeps CBOR; it rides as an acc bytes cell.** `Payload` encodes its CBOR wire bytes (`Payload::encode`) into one acc byte string and decodes them back (`Payload::decode`): ADR-0009's byte stability and map order are preserved, tags and byte strings survive, and the payload is never re-spelled. The frame's value fields (`HostOp` args, `instruction`, `job`, `HostResult`/`ToolResult` outcomes) are `Payload` (ADR-0011) and ride acc's variant layer; no frame field is a `serde_json::Value`.
 
 3. **The codec is settled at the handshake, by version.** `Frame::Register` carries `acc_frames: u16` (default 0 = the node does not offer acc; the node sends `FRAME_ACC_VERSION`). The gateway replies `Registered` as an acc binary message iff the offered version equals its own `FRAME_ACC_VERSION`, and otherwise replies JSON text; the node follows the reply's form for its writer, while both readers decode text as JSON and binary as acc unconditionally. An old plane ignores the unknown field and answers JSON; an old node never offers acc. No flag is threaded through handlers and no configuration selects the wire.
 

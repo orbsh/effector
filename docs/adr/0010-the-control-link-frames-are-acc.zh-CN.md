@@ -2,7 +2,7 @@
 
 > **Languages:** [English](0010-the-control-link-frames-are-acc.md) (primary) · [中文](0010-the-control-link-frames-are-acc.zh-CN.md)
 
-**Status:** Accepted (2026-12-23)。把 ADR-0009 延伸到帧层：payload 已经是 CBOR，包着它的信封还是 JSON 文本。§2（payload 作为帧内 CBOR 字节串）被 [ADR-0011](0011-the-payload-is-an-acc-value.zh-CN.md)（2026-12-23）取代：payload 作为 variant 值内联，`FRAME_ACC_VERSION` 升到 2。
+**Status:** Accepted (2026-12-23)。把 ADR-0009 延伸到帧层：payload 已经是 CBOR，包着它的信封还是 JSON 文本。§2（payload 作为帧内 CBOR 字节串）被 [ADR-0011](0011-the-payload-is-an-acc-value.zh-CN.md)（2026-12-23）取代：payload 作为 variant 值内联，`FRAME_ACC_VERSION` 升到 2（后来帧内其余值字段改成 `Payload` 后升到 3，见 ADR-0011 后续）。
 **Date:** 2026-12-23
 
 ## Context
@@ -15,7 +15,7 @@ ADR-0009 定了跳上的 payload（`Payload` 包 `ciborium::Value`）；它明�
 
 1. **控制链路的帧是二进制 WebSocket 消息上的 acc 文档。** `Frame` 以及它能到达的全部类型都 derive acc 声明布局（`AccWire`）；一条二进制消息就是一个 acc 帧（`VERSION` 字节 + 值）。JSON 文本消息仍是同一个 `Frame` 的 JSON 编码，两个方向任何时候都接受。
 
-2. **动态 payload 保持 CBOR；作为 acc 的 bytes 格搭乘。** `Payload` 把自己的 CBOR 线上字节（`Payload::encode`）编成一个 acc 字节串，解码回 `Payload::decode`：ADR-0009 的字节稳定性与 map 顺序保留，tag 与字节串都能活下来，payload 不被重拼。`serde_json::Value` 字段（`HostOp` 的 args、`instruction`、`job`、`HostResult`/`ToolResult` 的 outcome）走 acc 的 variant 层。
+2. **动态 payload 保持 CBOR；作为 acc 的 bytes 格搭乘。** `Payload` 把自己的 CBOR 线上字节（`Payload::encode`）编成一个 acc 字节串，解码回 `Payload::decode`：ADR-0009 的字节稳定性与 map 顺序保留，tag 与字节串都能活下来，payload 不被重拼。帧的值字段（`HostOp` 的 args、`instruction`、`job`、`HostResult`/`ToolResult` 的 outcome）都是 `Payload`（ADR-0011），走 acc 的 variant 层；帧内没有 `serde_json::Value` 字段。
 
 3. **编码在握手时按版本定下来。** `Frame::Register` 带 `acc_frames: u16`（默认 0 = 节点不提供 acc；节点发 `FRAME_ACC_VERSION`）。网关当且仅当对方提供的版本等于自己的 `FRAME_ACC_VERSION` 时用 acc 二进制消息回 `Registered`，否则回 JSON 文本；节点的 writer 跟随答复的形态，而两侧的 reader 无条件按「文本=JSON、二进制=acc」解码。老控制面忽略未知字段、回 JSON；老节点从不提供 acc。没有开关穿过 handler，也没有配置项选线格式。
 
