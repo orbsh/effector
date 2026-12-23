@@ -187,6 +187,10 @@ C2 的后一半落地了，而且没有动协议：租约是本侧给的承诺�
 
 本记录剩下的只有一处词汇问题，且是刻意推迟的：部署仍把传输写在语言字段里（`induction-socket`），因为目前没有任何 mount 声明套接字传输 —— 把它拆出去的尝试记在上面 C1 的勘误里。
 
+## 勘误（2026-12-23）—— 控制链路的帧是 acc
+
+控制面与 effector 节点之间的 WebSocket 不再只走 JSON 文本帧：[ADR-0010](0010-the-control-link-frames-are-acc.zh-CN.md) 让帧成为 acc 文档、走二进制 WebSocket 消息，在握手上按连接定下（JSON 文本仍是回落，两侧 reader 都接受两种形态）。上面「现在的形状」图保留 JSON 文本作为本记录写作时的状态；「提议的形状」图里的「每连接一个编码」对这条链路也已经是字面事实。
+
 ## 相关记录
 
 effector ADR-0002（摊位是一个 body）、ADR-0003（环境模型）、gravity ADR-0013（编码是传输轴 —— 按腿协商）、gravity ADR-0007（模型配置）、induction 的帧协议。

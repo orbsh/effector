@@ -187,6 +187,10 @@ Witnesses: `payload::tests::a_relayed_payload_keeps_its_bytes` (encode → decod
 
 What is left of this record is one vocabulary item, deferred on purpose: a deployment still names the transport inside its language field (`induction-socket`), because no mount declares a socket transport yet — the attempt to un-fold it is recorded under C1's errata above.
 
+## Errata (2026-12-23) — the control link's frames are acc
+
+The WebSocket between the control plane and an effector node no longer carries JSON text frames only: [ADR-0010](0010-the-control-link-frames-are-acc.md) makes the frames acc documents on binary WebSocket messages, settled per connection at the handshake (JSON text remains the fallback and both readers accept either form). The «shape as it stands» diagram above keeps JSON text as the state this record was written against; the «shape proposed» diagram's «one codec per connection» is now literal for this link as well.
+
 ## Related records
 
 ADR-0002 (a booth is a body), ADR-0003 (the environment model), gravity's ADR-0013 (encoding is a transport axis — per-leg negotiation), gravity's ADR-0007 (model configuration), induction's frame protocol.
