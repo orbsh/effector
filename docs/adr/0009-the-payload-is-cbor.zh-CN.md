@@ -2,7 +2,7 @@
 
 > **Languages:** [English](0009-the-payload-is-cbor.md) (primary) · [中文](0009-the-payload-is-cbor.zh-CN.md)
 
-**Status:** Accepted (2026-12-07)。这份就是 ADR-0004 的 **C3**，它的三块里的最后一块；C1（transport 接缝）与 C2（socket 载体与 lease）都已落地。
+**Status:** Accepted (2026-12-07)。这份就是 ADR-0004 的 **C3**，它的三块里的最后一块；C1（transport 接缝）与 C2（socket 载体与 lease）都已落地。部分被 [ADR-0011](0011-the-payload-is-an-acc-value.zh-CN.md)（2026-12-23）取代：过跳的值改成 `acc::Value`；其余规则（重新编码不重新拼写、只在边界拼 JSON、接缝表）不变。
 **Date:** 2026-12-07
 
 ## Context

@@ -2,8 +2,7 @@
 
 > **Languages:** [English](0009-the-payload-is-cbor.md) (primary) · [中文](0009-the-payload-is-cbor.zh-CN.md)
 
-**Status:** Accepted (2026-12-07). This is ADR-0004's **C3**, the last of its three pieces; C1 (the
-transport seam) and C2 (the socket carrier and the lease) are in.
+**Status:** Accepted (2026-12-07). This is ADR-0004's **C3**, the last of its three pieces; C1 (the transport seam) and C2 (the socket carrier and the lease) are in. Superseded in part by [ADR-0011](0011-the-payload-is-an-acc-value.md) (2026-12-23): the value crossing a hop is now `acc::Value`; the remaining rules (re-encode not re-spell, JSON only at edges, the seam table) stand.
 **Date:** 2026-12-07
 
 ## Context

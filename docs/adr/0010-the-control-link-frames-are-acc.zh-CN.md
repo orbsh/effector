@@ -2,7 +2,7 @@
 
 > **Languages:** [English](0010-the-control-link-frames-are-acc.md) (primary) · [中文](0010-the-control-link-frames-are-acc.zh-CN.md)
 
-**Status:** Accepted (2026-12-23)。把 ADR-0009 延伸到帧层：payload 已经是 CBOR，包着它的信封还是 JSON 文本。
+**Status:** Accepted (2026-12-23)。把 ADR-0009 延伸到帧层：payload 已经是 CBOR，包着它的信封还是 JSON 文本。§2（payload 作为帧内 CBOR 字节串）被 [ADR-0011](0011-the-payload-is-an-acc-value.zh-CN.md)（2026-12-23）取代：payload 作为 variant 值内联，`FRAME_ACC_VERSION` 升到 2。
 **Date:** 2026-12-23
 
 ## Context
