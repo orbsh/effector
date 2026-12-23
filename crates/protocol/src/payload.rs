@@ -1,28 +1,23 @@
-//! One value on a hop (ADR-0009): CBOR, and JSON only where an edge asks for it.
+//! One value on a hop (ADR-0011): an acc value, encoded with acc's variant layer.
 //!
-//! The wire already speaks CBOR — aura's realms frame in it (aura ADR-0031), and an induction link
-//! declares its codec (`INDUCTION_ENCODING` = `json` | `cbor`). What was JSON is everything
-//! *between* frames: a payload arrived as CBOR, was decoded into `serde_json::Value`, and was
-//! spelled again on the way out — 4568 B of CBOR arriving as 6168 B, denser than what it became.
-//!
-//! This type is that seam closed: a relayed payload is re-encoded from a value, so its bytes keep
-//! their length, and JSON is produced only by an explicit call an edge makes for a guest that asked
-//! for it.
+//! ADR-0009 closed the JSON re-spelling between frames by making the payload a binary value;
+//! ADR-0011 settled WHICH value: `acc::Value`, the native tree acc's variant layer encodes and
+//! okm's stored documents already speak. One value model on the hops, in the store and under a
+//! declared schema; JSON is an edge projection the carrier or the client asks for.
 
 use std::fmt;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde_json::{Map, Number, Value as JsonValue};
 
-/// A value crossing a hop. `#[serde(transparent)]`, so a frame carries the value itself and not one
-/// wrapper object per hop.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct Payload(pub ciborium::value::Value);
+/// A value crossing a hop. ADR-0011: an acc value (Null/Bool/Int/Uint/Float/Str/Bytes/List/Map,
+/// insertion-ordered, string keys).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Payload(pub acc::Value);
 
-/// The CBOR value a [`Payload`] is made of, re-exported so a crate that stores or routes payloads
-/// can read them without taking its own `ciborium` dependency and risking a second version of the
-/// type. It is the same type, on purpose: a payload IS a CBOR value (ADR-0009).
-pub use ciborium::value::Value as PayloadValue;
+/// The acc value a [`Payload`] is made of, re-exported so a crate that stores or routes payloads
+/// can read and build them without taking its own `acc` dependency.
+pub use acc::Value as PayloadValue;
 
 /// Why a payload could not be spelled, and where it could not be spelled.
 ///
@@ -50,19 +45,20 @@ impl std::error::Error for PayloadError {}
 impl Payload {
     /// The value a JSON edge hands over: a guest's answer, a tool call's arguments.
     ///
-    /// Object order is the JSON library's, not the sender's — `serde_json`'s default map sorts. The
-    /// CBOR path keeps the order it was given, which is the one that matters for byte stability.
-    pub fn from_json(value: &serde_json::Value) -> Self {
-        Payload(json_to_cbor(value))
+    /// A number that fits i64 becomes `Int` (the mapping the CBOR payload already produced on the
+    /// storage path), otherwise a u64 `Uint`, otherwise `Float`. Object order is the JSON library's,
+    /// not the sender's; the acc path keeps the order it was given.
+    pub fn from_json(value: &JsonValue) -> Self {
+        Payload(json_to_value(value))
     }
 
     /// The JSON spelling, for a guest whose link declared `json`, and for a log line.
     ///
-    /// A byte string, a non-text key and a tag have no JSON spelling: they are refused by name
-    /// rather than converted lossily, because a script that silently receives `[1,2,3]` where the
-    /// sender wrote bytes will act on the wrong thing and nothing downstream will say so.
-    pub fn to_json(&self) -> Result<serde_json::Value, PayloadError> {
-        cbor_to_json(&self.0, String::new())
+    /// A byte string and a non-finite float have no JSON spelling: they are refused by name and
+    /// path rather than converted lossily, because a script that silently receives `[1,2,3]` where
+    /// the sender wrote bytes will act on the wrong thing and nothing downstream will say so.
+    pub fn to_json(&self) -> Result<JsonValue, PayloadError> {
+        value_to_json(&self.0, String::new())
     }
 
     /// The text at a top-level field, when this payload is a map and that field is text.
@@ -70,14 +66,12 @@ impl Payload {
     /// Routing asks exactly this question (an instance key is a string), so it is the one accessor
     /// a router needs — and it does not spell the payload to answer it.
     pub fn get_str(&self, field: &str) -> Option<&str> {
-        let ciborium::value::Value::Map(entries) = &self.0 else {
+        let acc::Value::Map(entries) = &self.0 else {
             return None;
         };
-        for (key, value) in entries {
-            if let (ciborium::value::Value::Text(name), ciborium::value::Value::Text(text)) =
-                (key, value)
-            {
-                if name == field {
+        for (name, value) in entries {
+            if name == field {
+                if let acc::Value::Str(text) = value {
                     return Some(text);
                 }
             }
@@ -90,15 +84,13 @@ impl Payload {
     /// A probe is a key: it is a scalar, it is small, and the index has no concept of a payload. The
     /// spelling is refused (rather than lossy) when the field holds something JSON cannot say, which
     /// for a probe means the route was declared against the wrong field.
-    pub fn field_json(&self, field: &str) -> Option<serde_json::Value> {
-        let ciborium::value::Value::Map(entries) = &self.0 else {
+    pub fn field_json(&self, field: &str) -> Option<JsonValue> {
+        let acc::Value::Map(entries) = &self.0 else {
             return None;
         };
-        for (key, value) in entries {
-            if let ciborium::value::Value::Text(name) = key {
-                if name == field {
-                    return crate::Payload(value.clone()).to_json().ok();
-                }
+        for (name, value) in entries {
+            if name == field {
+                return Payload(value.clone()).to_json().ok();
             }
         }
         None
@@ -126,51 +118,63 @@ impl Payload {
     ///
     /// For a log line and a dead-event ring — a person reading. It is not a storage shape and not a
     /// hop, which is why it has its own name instead of being `to_json`.
-    pub fn to_json_display(&self) -> serde_json::Value {
-        fn walk(value: &ciborium::value::Value) -> serde_json::Value {
-            use ciborium::value::Value;
+    pub fn to_json_display(&self) -> JsonValue {
+        fn walk(value: &acc::Value) -> JsonValue {
             match value {
-                Value::Bytes(bytes) => {
-                    let spelled = base64(bytes);
-                    serde_json::json!({ "$bytes": spelled })
-                }
-                Value::Array(items) => serde_json::Value::Array(items.iter().map(walk).collect()),
-                Value::Map(entries) => {
-                    let mut out = serde_json::Map::new();
-                    for (key, item) in entries {
-                        let name = match key {
-                            Value::Text(name) => name.clone(),
-                            other => format!("{other:?}"),
-                        };
-                        out.insert(name, walk(item));
+                acc::Value::Null => JsonValue::Null,
+                acc::Value::Bool(flag) => JsonValue::Bool(*flag),
+                acc::Value::Int(whole) => JsonValue::from(*whole),
+                acc::Value::Uint(whole) => JsonValue::from(*whole),
+                acc::Value::Float(number) => Number::from_f64(*number)
+                    .map(JsonValue::Number)
+                    .unwrap_or(JsonValue::Null),
+                acc::Value::Str(text) => JsonValue::String(text.clone()),
+                acc::Value::Bytes(bytes) => serde_json::json!({ "$bytes": base64(bytes) }),
+                acc::Value::List(items) => JsonValue::Array(items.iter().map(walk).collect()),
+                acc::Value::Map(entries) => {
+                    let mut out = Map::new();
+                    for (name, item) in entries {
+                        out.insert(name.clone(), walk(item));
                     }
-                    serde_json::Value::Object(out)
+                    JsonValue::Object(out)
                 }
-                other => match crate::Payload(other.clone()).to_json() {
-                    Ok(plain) => plain,
-                    Err(_) => serde_json::Value::Null,
-                },
             }
         }
         walk(&self.0)
     }
 
-    /// Into the bytes of a frame.
+    /// Into the bytes of a hop: one unframed acc variant value (ADR-0011).
     pub fn encode(&self) -> Result<Vec<u8>, PayloadError> {
-        let mut out = Vec::new();
-        ciborium::ser::into_writer(self, &mut out).map_err(|err| PayloadError {
+        acc::encode_value_with_spec(&acc::Spec::Variant, &self.0, None).map_err(|err| PayloadError {
             path: String::new(),
             why: format!("payload did not encode: {err}"),
-        })?;
-        Ok(out)
+        })
     }
 
-    /// Out of the bytes of a frame.
+    /// Out of the bytes of a hop.
     pub fn decode(bytes: &[u8]) -> Result<Self, PayloadError> {
-        ciborium::de::from_reader(bytes).map_err(|err| PayloadError {
-            path: String::new(),
-            why: format!("payload did not decode: {err}"),
-        })
+        acc::decode_value_with_spec(&acc::Spec::Variant, bytes, None)
+            .map(Payload)
+            .map_err(|err| PayloadError {
+                path: String::new(),
+                why: format!("payload did not decode: {err}"),
+            })
+    }
+}
+
+/// JSON text frame spelling (ADR-0011 §4): the strict JSON projection. A payload with a byte
+/// string has no JSON spelling and fails the frame rather than crossing lossily.
+impl Serialize for Payload {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let json = self.to_json().map_err(serde::ser::Error::custom)?;
+        json.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Payload {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let json = JsonValue::deserialize(deserializer)?;
+        Ok(Payload::from_json(&json))
     }
 }
 
@@ -192,35 +196,31 @@ impl From<&serde_json::Value> for Payload {
     }
 }
 
-fn json_to_cbor(value: &serde_json::Value) -> ciborium::value::Value {
-    use ciborium::value::Value;
+fn json_to_value(value: &JsonValue) -> acc::Value {
     match value {
-        serde_json::Value::Null => Value::Null,
-        serde_json::Value::Bool(flag) => Value::Bool(*flag),
-        serde_json::Value::Number(number) => {
-            if let Some(whole) = number.as_u64() {
-                Value::Integer(whole.into())
-            } else if let Some(whole) = number.as_i64() {
-                Value::Integer(whole.into())
+        JsonValue::Null => acc::Value::Null,
+        JsonValue::Bool(flag) => acc::Value::Bool(*flag),
+        JsonValue::Number(number) => {
+            if let Some(whole) = number.as_i64() {
+                acc::Value::Int(whole)
+            } else if let Some(whole) = number.as_u64() {
+                acc::Value::Uint(whole)
             } else {
-                Value::Float(number.as_f64().unwrap_or(f64::NAN))
+                acc::Value::Float(number.as_f64().unwrap_or(0.0))
             }
         }
-        serde_json::Value::String(text) => Value::Text(text.clone()),
-        serde_json::Value::Array(items) => {
-            Value::Array(items.iter().map(json_to_cbor).collect())
-        }
-        serde_json::Value::Object(fields) => Value::Map(
+        JsonValue::String(text) => acc::Value::Str(text.clone()),
+        JsonValue::Array(items) => acc::Value::List(items.iter().map(json_to_value).collect()),
+        JsonValue::Object(fields) => acc::Value::Map(
             fields
                 .iter()
-                .map(|(key, item)| (Value::Text(key.clone()), json_to_cbor(item)))
+                .map(|(key, item)| (key.clone(), json_to_value(item)))
                 .collect(),
         ),
     }
 }
 
-fn cbor_to_json(value: &ciborium::value::Value, path: String) -> Result<serde_json::Value, PayloadError> {
-    use ciborium::value::Value;
+fn value_to_json(value: &acc::Value, path: String) -> Result<JsonValue, PayloadError> {
     let at = |field: &str| {
         if path.is_empty() {
             field.to_string()
@@ -229,60 +229,41 @@ fn cbor_to_json(value: &ciborium::value::Value, path: String) -> Result<serde_js
         }
     };
     match value {
-        Value::Null => Ok(serde_json::Value::Null),
-        Value::Bool(flag) => Ok(serde_json::Value::Bool(*flag)),
-        Value::Integer(whole) => {
-            let as_i128 = i128::from(*whole);
-            if let Ok(small) = i64::try_from(as_i128) {
-                Ok(serde_json::Value::from(small))
-            } else if let Ok(small) = u64::try_from(as_i128) {
-                Ok(serde_json::Value::from(small))
-            } else {
-                Err(PayloadError {
-                    path,
-                    why: format!("integer {as_i128} does not fit JSON"),
-                })
-            }
-        }
-        Value::Float(number) => serde_json::Number::from_f64(*number)
-            .map(serde_json::Value::Number)
+        acc::Value::Null => Ok(JsonValue::Null),
+        acc::Value::Bool(flag) => Ok(JsonValue::Bool(*flag)),
+        acc::Value::Int(whole) => Ok(JsonValue::from(*whole)),
+        acc::Value::Uint(whole) => Ok(JsonValue::from(*whole)),
+        acc::Value::Float(number) => serde_json::Number::from_f64(*number)
+            .map(JsonValue::Number)
             .ok_or(PayloadError {
                 path,
                 why: format!("float {number} has no JSON spelling"),
             }),
-        Value::Text(text) => Ok(serde_json::Value::String(text.clone())),
-        Value::Bytes(_) => Err(PayloadError {
+        acc::Value::Str(text) => Ok(JsonValue::String(text.clone())),
+        acc::Value::Bytes(_) => Err(PayloadError {
             path,
             why: "a byte string has no JSON spelling".to_string(),
         }),
-        Value::Array(items) => {
+        acc::Value::List(items) => {
             let mut out = Vec::with_capacity(items.len());
             for (index, item) in items.iter().enumerate() {
-                out.push(cbor_to_json(item, at(&index.to_string()))?);
+                out.push(value_to_json(item, at(&index.to_string()))?);
             }
-            Ok(serde_json::Value::Array(out))
+            Ok(JsonValue::Array(out))
         }
-        Value::Map(entries) => {
-            let mut out = serde_json::Map::new();
-            for (key, item) in entries {
-                let Value::Text(field) = key else {
+        acc::Value::Map(entries) => {
+            let mut out = Map::new();
+            for (field, item) in entries {
+                if out.contains_key(field) {
                     return Err(PayloadError {
-                        path,
-                        why: "a key that is not text has no JSON spelling".to_string(),
+                        path: at(field),
+                        why: format!("duplicate field {field:?}"),
                     });
-                };
-                out.insert(field.clone(), cbor_to_json(item, at(field))?);
+                }
+                out.insert(field.clone(), value_to_json(item, at(field))?);
             }
-            Ok(serde_json::Value::Object(out))
+            Ok(JsonValue::Object(out))
         }
-        Value::Tag(tag, _) => Err(PayloadError {
-            path,
-            why: format!("tag {tag} has no JSON spelling"),
-        }),
-        other => Err(PayloadError {
-            path,
-            why: format!("{other:?} has no JSON spelling"),
-        }),
     }
 }
 
@@ -301,25 +282,22 @@ fn base64(bytes: &[u8]) -> String {
     out
 }
 
-fn place_in(value: &mut ciborium::value::Value, path: &[String], bytes: &[u8]) -> bool {
-    use ciborium::value::Value;
+fn place_in(value: &mut acc::Value, path: &[String], bytes: &[u8]) -> bool {
     let Some((head, rest)) = path.split_first() else {
         return false;
     };
-    let Value::Map(entries) = value else {
+    let acc::Value::Map(entries) = value else {
         return false;
     };
-    for (key, item) in entries.iter_mut() {
-        if let Value::Text(name) = key {
-            if name != head {
-                continue;
-            }
-            if rest.is_empty() {
-                *item = Value::Bytes(bytes.to_vec());
-                return true;
-            }
-            return place_in(item, rest, bytes);
+    for (name, item) in entries.iter_mut() {
+        if name != head {
+            continue;
         }
+        if rest.is_empty() {
+            *item = acc::Value::Bytes(bytes.to_vec());
+            return true;
+        }
+        return place_in(item, rest, bytes);
     }
     false
 }
@@ -330,37 +308,33 @@ mod tests {
     #![allow(clippy::expect_used, clippy::unwrap_used)]
 
     use super::*;
-    use ciborium::value::Value;
 
     #[test]
     fn a_relayed_payload_keeps_its_bytes() {
         // The seam ADR-0004 measured: a payload with bytes in it, relayed.
-        let arrived = Value::Map(vec![
-            (
-                Value::Text("code".to_string()),
-                Value::Text("x".repeat(512)),
-            ),
-            (Value::Text("ok".to_string()), Value::Bool(true)),
+        let arrived = acc::Value::Map(vec![
+            ("code".to_string(), acc::Value::Str("x".repeat(512))),
+            ("ok".to_string(), acc::Value::Bool(true)),
         ]);
         let bytes = Payload(arrived).encode().expect("encode");
         let relayed = Payload::decode(&bytes).expect("decode");
         let again = relayed.encode().expect("encode again");
         assert_eq!(bytes, again, "a relay must not re-spell the payload");
 
-        // The same document spelled as JSON is larger than the CBOR it arrived as — which is the
-        // reason this type exists, not a side note.
+        // The same document spelled as JSON is larger than the acc value it arrived as — which is
+        // the reason this type exists, not a side note.
         let as_json = relayed.to_json().expect("json");
         let json_bytes = serde_json::to_vec(&as_json).expect("json bytes");
         // The witness, printed so a run carries the number rather than a claim about it.
         println!(
-            "witness: {} B cbor -> {} B json ({} B re-spelled)",
+            "witness: {} B acc -> {} B json ({} B re-spelled)",
             bytes.len(),
             json_bytes.len(),
             json_bytes.len() as i64 - bytes.len() as i64
         );
         assert!(
             bytes.len() < json_bytes.len(),
-            "cbor {} vs json {}",
+            "acc {} vs json {}",
             bytes.len(),
             json_bytes.len()
         );
@@ -379,9 +353,9 @@ mod tests {
 
     #[test]
     fn a_byte_string_is_refused_by_name_and_by_path() {
-        let value = Value::Map(vec![(
-            Value::Text("code".to_string()),
-            Value::Bytes(vec![1, 2, 3]),
+        let value = acc::Value::Map(vec![(
+            "code".to_string(),
+            acc::Value::Bytes(vec![1, 2, 3]),
         )]);
         let refused = Payload(value).to_json().expect_err("no json spelling");
         assert_eq!(refused.path, "code");
@@ -389,13 +363,49 @@ mod tests {
     }
 
     #[test]
+    fn bytes_survive_a_round_trip_as_bytes() {
+        let value = acc::Value::Map(vec![
+            ("blob".to_string(), acc::Value::Bytes(vec![0, 1, 2, 255])),
+            ("note".to_string(), acc::Value::Str("beside it".to_string())),
+        ]);
+        let bytes = Payload(value.clone()).encode().expect("encode");
+        let back = Payload::decode(&bytes).expect("decode");
+        assert_eq!(back.0, value);
+        assert_eq!(back.encode().expect("again"), bytes);
+    }
+
+    #[test]
     fn map_order_survives_encoding() {
-        let ordered = Value::Map(vec![
-            (Value::Text("b".to_string()), Value::Integer(1.into())),
-            (Value::Text("a".to_string()), Value::Integer(2.into())),
+        let ordered = acc::Value::Map(vec![
+            ("b".to_string(), acc::Value::Int(1)),
+            ("a".to_string(), acc::Value::Int(2)),
         ]);
         let bytes = Payload(ordered.clone()).encode().expect("encode");
         let back = Payload::decode(&bytes).expect("decode");
         assert_eq!(back.0, ordered);
+    }
+
+    #[test]
+    fn a_non_finite_float_is_refused_at_encode() {
+        let value = Payload(acc::Value::List(vec![acc::Value::Float(f64::NAN)]));
+        assert!(value.encode().is_err(), "a NaN has no acc variant form");
+    }
+
+    #[test]
+    fn a_duplicate_map_key_is_refused_at_encode() {
+        let value = Payload(acc::Value::Map(vec![
+            ("a".to_string(), acc::Value::Int(1)),
+            ("a".to_string(), acc::Value::Int(2)),
+        ]));
+        assert!(value.encode().is_err(), "a duplicate key has no variant form");
+    }
+
+    #[test]
+    fn the_json_text_frame_spelling_refuses_bytes() {
+        let value = Payload(acc::Value::Map(vec![(
+            "blob".to_string(),
+            acc::Value::Bytes(vec![1]),
+        )]));
+        assert!(serde_json::to_string(&value).is_err());
     }
 }

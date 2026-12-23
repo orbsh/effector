@@ -2,14 +2,16 @@
 //!
 //! The fixed frame vocabulary (`Frame` and everything it reaches) is the declared acc layout
 //! (`AccWire`): positional fields, one presence bitmap for the optionals, no field names.
-//! `Payload` rides its CBOR wire bytes as one acc byte string (ADR-0009 byte stability kept);
-//! `serde_json::Value` fields ride acc's variant layer. `FRAME_ACC_VERSION` is the frame schema
-//! identity: the layout is positional, so any shape change bumps it and the JSON fallback carries
-//! the mismatch.
+//! `Payload` is an `acc::Value` written inline with acc's variant layer (ADR-0011); `serde_json`
+//! fields ride the same variant layer. `FRAME_ACC_VERSION` is the frame schema identity: the
+//! layout is positional, so any shape change bumps it and the JSON fallback carries the mismatch.
 
 use std::fmt;
 
-use acc::{Decode, Encode, Error, FieldDesc, Reader, Schema, TypeDesc, VariantDesc, Writer};
+use acc::{
+    Decode, Encode, Error, FieldDesc, Options, Reader, Schema, TypeDesc, TypedCell, VariantDesc,
+    Writer,
+};
 use induction_protocol::Encoding;
 use serde_json::Value as JsonValue;
 
@@ -17,8 +19,9 @@ use crate::{
     Attachment, CallKind, CodeRef, Frame, HostResult, NodeClass, Payload, ToolCall, ToolResult,
 };
 
-/// Frame schema identity (ADR-0010 §4). Bump on any change to `Frame` or a reachable type.
-pub const FRAME_ACC_VERSION: u16 = 1;
+/// Frame schema identity (ADR-0010 §4, ADR-0011). Bump on any change to `Frame` or a reachable
+/// type. 2: the payload is an inline variant value instead of a CBOR bytes cell.
+pub const FRAME_ACC_VERSION: u16 = 2;
 
 /// Why a frame could not be encoded or decoded as acc.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,8 +59,8 @@ static PAYLOAD_DESC: TypeDesc = TypeDesc {
     name: "Payload",
     is_enum: false,
     fields: &[FieldDesc {
-        name: "cbor",
-        ty: "Vec<u8>",
+        name: "value",
+        ty: "variant",
         optional: false,
         child: None,
     }],
@@ -233,25 +236,18 @@ impl Schema for Attachment {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Payload: transparent CBOR bytes in one acc byte string
+// Payload: one acc variant value, inline in the frame (ADR-0011)
 // ---------------------------------------------------------------------------------------------
 
 impl Encode for Payload {
     fn encode(&self, w: &mut Writer) -> Result<(), Error> {
-        let bytes = self
-            .encode()
-            .map_err(|err| Error::Value(format!("payload encode: {err}")))?;
-        w.put_usize(bytes.len());
-        w.put_raw(&bytes);
-        Ok(())
+        self.0.encode_typed_cell(w, &Options::default(), 1)
     }
 }
 
 impl Decode for Payload {
     fn decode(r: &mut Reader<'_>) -> Result<Self, Error> {
-        let len = r.get_usize()?;
-        let bytes = r.get_slice(len)?;
-        Payload::decode(bytes).map_err(|err| Error::Value(format!("payload decode: {err}")))
+        acc::Value::decode_typed_cell(r, &Options::default(), 1).map(Payload)
     }
 }
 
@@ -575,15 +571,9 @@ mod tests {
 
     #[test]
     fn payload_bytes_and_order_survive_the_acc_frame() {
-        let payload = Payload(ciborium::value::Value::Map(vec![
-            (
-                ciborium::value::Value::Text("b".into()),
-                ciborium::value::Value::Bytes(vec![0, 1, 2, 255]),
-            ),
-            (
-                ciborium::value::Value::Text("a".into()),
-                ciborium::value::Value::Integer(7.into()),
-            ),
+        let payload = Payload(acc::Value::Map(vec![
+            ("b".to_string(), acc::Value::Bytes(vec![0, 1, 2, 255])),
+            ("a".to_string(), acc::Value::Int(7)),
         ]));
         let frame = Frame::Host(HostFrame::Call(HostCall {
             host_call_id: "h".into(),
@@ -601,7 +591,7 @@ mod tests {
                 ..
             })) => {
                 assert_eq!(data, payload);
-                assert_eq!(data.encode().expect("cbor"), payload.encode().expect("cbor"));
+                assert_eq!(data.encode().expect("acc"), payload.encode().expect("acc"));
             }
             other => panic!("wrong frame: {other:?}"),
         }

@@ -23,7 +23,7 @@ acc 的原生值（`acc::Value`：`Null`、`Bool`、`Int(i64)`、`Uint(u64)`、`
 2. **重新编码、不重新拼写（ADR-0009 §1）照旧。** 解码后再编码逐字节还原；map 插入顺序、有/无符号（`Int` 与 `Uint`）、字节串都保留；非有限浮点与重复 map 键在编码期拒绝。JSON 投影是严格的（ADR-0009 §2）：字节串、非有限浮点、非文本键没有 JSON 拼写，按名拒绝；展示拼写（`$bytes` 下 base64）只用于展示。
 3. **控制帧把 payload 作为动态值内联携带。** `ToolCall.args`、`HostOp::Emit` 的 data 以及其他 payload 字段是 acc 帧文档里的 variant 值——不是字节串包装的编码——因此没有内层信封、没有内层版本字节，读者不解嵌套块就能遍历帧的 payload 字段。`FRAME_ACC_VERSION` 1 → 2；握手规则不变（不匹配或旧对端回落到 JSON 文本）。
 4. **JSON 文本帧把 payload 作为严格的 JSON 投影携带。** JSON 文本帧通过同一份严格 JSON 视图序列化 payload；带字节串的 payload 走不了 JSON 文本链路，按名拒绝（由 acc 链路携带）。这是滚动窗口的降级，不是有损拼写。
-5. **acc 补上所需的公开原生值接口。** `acc` 为原生 `Value` 公开不带帧头的 variant 编解码（今天公开入口收 `serde_json::Value`，原生 `Value` 的 variant 编解码是 crate 私有）以及边界用的 JSON 投影。线上文法不变。
+5. **acc 无需改动线上文法或接口。** 原生 variant 编解码已经通过 `acc::encode_value_with_spec` / `acc::decode_value_with_spec` 配 `Spec::Variant` 公开（不带帧头）；严格的 JSON 边界投影留在 `Payload` 的 `to_json` / `from_json`，边界拒绝规则本来就在那里——acc 自己的 JSON 交换带 `acc:` 约定，不是线上边界。acc 的线上文法不变。
 6. **variant 层的类型集合原样不动。** 不引入 tag、非文本 map 键、超出 i64/u64 的整数、不定长形态。四条拒绝及理由是本记录的组成部分；类型半字节 10..15 留给将来的格式决定，不是用来把 CBOR 的惯例补进开放值的。
 
 ## variant 层不带的东西（以及为什么）

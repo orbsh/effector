@@ -456,9 +456,9 @@ async fn execute_call_inner(
     let executors = executors.clone();
     let language = call.language.clone();
     let entry = call.entry.clone();
-    // ADR-0009: the envelope carries a CBOR value; the carrier edge spells it once, here, and a
-    // payload the carrier's JSON guest cannot read (a byte string, a non-text key) is refused
-    // by name rather than converted lossily.
+    // ADR-0011: the envelope carries an acc value; the carrier edge spells it once, here, and a
+    // payload the carrier's JSON guest cannot read (a byte string) is refused by name rather than
+    // converted lossily.
     let args = call.args.to_json()?;
     let kind = call.kind;
     let stream_id = call.stream.clone().unwrap_or_default();
