@@ -148,7 +148,7 @@ pub struct CodeRef {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolResult {
     pub call_id: String,
-    pub outcome: Result<serde_json::Value, String>,
+    pub outcome: Result<Payload, String>,
 }
 
 /// The dial URL for one connection: the mount URL with the node's token attached.
@@ -357,7 +357,7 @@ pub enum HostOp {
         target_type: String,
         target_key: String,
         handler: String,
-        args: serde_json::Value,
+        args: Payload,
     },
     /// ADR-0034 consumer leg over the wire: a remote script booth starts,
     /// pulls, and disposes a stream produced by another booth (resident
@@ -367,7 +367,7 @@ pub enum HostOp {
         target_type: String,
         target_key: String,
         handler: String,
-        args: serde_json::Value,
+        args: Payload,
     },
     IterateNext {
         stream_id: String,
@@ -385,7 +385,7 @@ pub enum HostOp {
     /// internally-tagged discriminator is already `op`, and a same-named
     /// field would collide on the wire.
     StoreEmit {
-        instruction: serde_json::Value,
+        instruction: Payload,
     },
     /// `ctx.emit` over the wire (ADR-0043 §2's publish, remote shape):
     /// event name + data, resolved by the control plane's realm. The
@@ -406,7 +406,7 @@ pub enum HostOp {
     /// realm this booth lives in was itself minted for a job (a temporary realm has
     /// no door, which is what keeps nesting bounded).
     Dispatch {
-        job: serde_json::Value,
+        job: Payload,
     },
     /// `ctx.timer.register` over the wire (ADR-0016 §3b): the remote booth asks the
     /// control plane's wheel for a wake. `at_ms` is a DELAY from now — the caller
@@ -451,7 +451,7 @@ pub enum HostOp {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HostResult {
     pub host_call_id: String,
-    pub outcome: Result<serde_json::Value, String>,
+    pub outcome: Result<Payload, String>,
 }
 
 /// The shapes a resource declaration carries, stated once, here — because these fields are the
@@ -470,7 +470,8 @@ pub use payload::{Payload, PayloadError, PayloadValue};
 
 mod frame_acc;
 pub use frame_acc::{
-    decode_frame_acc, encode_frame_acc, FrameCodecError, FRAME_ACC_VERSION,
+    decode_frame_acc, encode_frame_acc, encode_frame_acc_into, FrameCodecError,
+    FRAME_ACC_VERSION,
 };
 
 /// A byte payload that stays bytes.

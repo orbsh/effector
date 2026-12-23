@@ -164,17 +164,213 @@ impl Payload {
 
 /// JSON text frame spelling (ADR-0011 §4): the strict JSON projection. A payload with a byte
 /// string has no JSON spelling and fails the frame rather than crossing lossily.
+///
+/// Both directions walk the acc value directly: no intermediate `serde_json::Value` tree, and a
+/// large args/outcome object is copied zero times on its way to the serializer or out of the
+/// deserializer. The rules are the ones `to_json` states: bytes refused by path, non-finite floats
+/// refused, duplicate names refused.
+struct PathValue<'a> {
+    value: &'a acc::Value,
+    path: String,
+}
+
+impl Serialize for PathValue<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serialize_value(self.value, &self.path, serializer)
+    }
+}
+
+fn ser_error<S: Serializer>(path: &str, why: String) -> S::Error {
+    serde::ser::Error::custom(PayloadError {
+        path: path.to_string(),
+        why,
+    })
+}
+
+fn serialize_value<S: Serializer>(
+    value: &acc::Value,
+    path: &str,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    use serde::ser::{SerializeMap, SerializeSeq};
+
+    let at = |field: &str| {
+        if path.is_empty() {
+            field.to_string()
+        } else {
+            format!("{path}.{field}")
+        }
+    };
+    match value {
+        acc::Value::Null => serializer.serialize_unit(),
+        acc::Value::Bool(flag) => serializer.serialize_bool(*flag),
+        acc::Value::Int(whole) => serializer.serialize_i64(*whole),
+        acc::Value::Uint(whole) => serializer.serialize_u64(*whole),
+        acc::Value::Float(number) => {
+            if !number.is_finite() {
+                return Err(ser_error::<S>(
+                    path,
+                    format!("float {number} has no JSON spelling"),
+                ));
+            }
+            serializer.serialize_f64(*number)
+        }
+        acc::Value::Str(text) => serializer.serialize_str(text),
+        acc::Value::Bytes(_) => Err(ser_error::<S>(
+            path,
+            "a byte string has no JSON spelling".to_string(),
+        )),
+        acc::Value::List(items) => {
+            let mut seq = serializer.serialize_seq(Some(items.len()))?;
+            for (index, item) in items.iter().enumerate() {
+                seq.serialize_element(&PathValue {
+                    value: item,
+                    path: at(&index.to_string()),
+                })?;
+            }
+            seq.end()
+        }
+        acc::Value::Map(entries) => {
+            let mut seen = std::collections::HashSet::with_capacity(entries.len());
+            for (field, _) in entries {
+                if !seen.insert(field.as_str()) {
+                    return Err(ser_error::<S>(
+                        &at(field),
+                        format!("duplicate field {field:?}"),
+                    ));
+                }
+            }
+            let mut map = serializer.serialize_map(Some(entries.len()))?;
+            for (field, item) in entries {
+                map.serialize_entry(
+                    field,
+                    &PathValue {
+                        value: item,
+                        path: at(field),
+                    },
+                )?;
+            }
+            map.end()
+        }
+    }
+}
+
 impl Serialize for Payload {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let json = self.to_json().map_err(serde::ser::Error::custom)?;
-        json.serialize(serializer)
+        serialize_value(&self.0, "", serializer)
     }
 }
 
 impl<'de> Deserialize<'de> for Payload {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let json = JsonValue::deserialize(deserializer)?;
-        Ok(Payload::from_json(&json))
+        use serde::de::{MapAccess, SeqAccess, Visitor};
+
+        struct PayloadVisitor;
+
+        impl<'de> Visitor<'de> for PayloadVisitor {
+            type Value = Payload;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a JSON value")
+            }
+
+            fn visit_bool<E>(self, v: bool) -> Result<Self::Value, E> {
+                Ok(Payload(acc::Value::Bool(v)))
+            }
+
+            fn visit_i64<E>(self, v: i64) -> Result<Self::Value, E> {
+                Ok(Payload(acc::Value::Int(v)))
+            }
+
+            fn visit_i128<E: serde::de::Error>(self, v: i128) -> Result<Self::Value, E> {
+                match i64::try_from(v) {
+                    Ok(whole) => Ok(Payload(acc::Value::Int(whole))),
+                    Err(_) => Err(E::custom(format!(
+                        "integer {v} is out of range for a payload"
+                    ))),
+                }
+            }
+
+            fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E> {
+                // The same mapping `from_json` states: what fits i64 becomes Int, else Uint.
+                match i64::try_from(v) {
+                    Ok(whole) => Ok(Payload(acc::Value::Int(whole))),
+                    Err(_) => Ok(Payload(acc::Value::Uint(v))),
+                }
+            }
+
+            fn visit_u128<E: serde::de::Error>(self, v: u128) -> Result<Self::Value, E> {
+                match u64::try_from(v) {
+                    Ok(whole) => self.visit_u64(whole),
+                    Err(_) => Err(E::custom(format!(
+                        "integer {v} is out of range for a payload"
+                    ))),
+                }
+            }
+
+            fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<Self::Value, E> {
+                if !v.is_finite() {
+                    return Err(E::custom(format!(
+                        "float {v} has no JSON spelling"
+                    )));
+                }
+                Ok(Payload(acc::Value::Float(v)))
+            }
+
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(Payload(acc::Value::Str(v.to_owned())))
+            }
+
+            fn visit_string<E>(self, v: String) -> Result<Self::Value, E> {
+                Ok(Payload(acc::Value::Str(v)))
+            }
+
+            fn visit_bytes<E: serde::de::Error>(self, _v: &[u8]) -> Result<Self::Value, E> {
+                Err(E::custom("a byte string has no JSON spelling"))
+            }
+
+            fn visit_byte_buf<E: serde::de::Error>(self, _v: Vec<u8>) -> Result<Self::Value, E> {
+                Err(E::custom("a byte string has no JSON spelling"))
+            }
+
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(Payload(acc::Value::Null))
+            }
+
+            fn visit_none<E>(self) -> Result<Self::Value, E> {
+                Ok(Payload(acc::Value::Null))
+            }
+
+            fn visit_some<D: Deserializer<'de>>(self, d: D) -> Result<Self::Value, D::Error> {
+                Payload::deserialize(d)
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut items = Vec::with_capacity(seq.size_hint().unwrap_or(0));
+                while let Some(item) = seq.next_element::<Payload>()? {
+                    items.push(item.0);
+                }
+                Ok(Payload(acc::Value::List(items)))
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut entries: Vec<(String, acc::Value)> =
+                    Vec::with_capacity(map.size_hint().unwrap_or(0));
+                while let Some((name, item)) = map.next_entry::<String, Payload>()? {
+                    if entries.iter().any(|(seen, _)| seen == &name) {
+                        return Err(serde::de::Error::custom(format!(
+                            "duplicate field {name:?}"
+                        )));
+                    }
+                    entries.push((name, item.0));
+                }
+                Ok(Payload(acc::Value::Map(entries)))
+            }
+        }
+
+        deserializer
+            .deserialize_any(PayloadVisitor)
+            .map(|payload| payload)
     }
 }
 

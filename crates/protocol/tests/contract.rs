@@ -60,9 +60,9 @@ fn store_emit_carries_the_instruction_as_data() {
     // collides). The effector never parses the instruction; this test is
     // the shape lock the type system deliberately does not carry.
     let op = effector_protocol::HostOp::StoreEmit {
-        instruction: serde_json::json!({
+        instruction: effector_protocol::Payload::from_json(&serde_json::json!({
             "collection": "counters", "op": "get_document", "key": {"id": 1}
-        }),
+        })),
     };
     let s = serde_json::to_string(&op).unwrap();
     assert!(
@@ -72,6 +72,7 @@ fn store_emit_carries_the_instruction_as_data() {
     let back: effector_protocol::HostOp = serde_json::from_str(&s).unwrap();
     match back {
         effector_protocol::HostOp::StoreEmit { instruction } => {
+            let instruction = instruction.to_json().unwrap();
             assert_eq!(instruction["collection"], "counters");
             assert_eq!(
                 instruction["op"], "get_document",
@@ -155,14 +156,18 @@ fn a_dispatch_carries_the_envelope_whole() {
     // submitting booth in that payload is the door's to overwrite (it is the caller's
     // claim, and the caller does not name whose state the results become).
     let job = serde_json::json!({ "id": "j1", "booth": "someone/else", "ops": [] });
-    let op = effector_protocol::HostOp::Dispatch { job: job.clone() };
+    let op = effector_protocol::HostOp::Dispatch {
+        job: job.clone().into(),
+    };
     let serialized = serde_json::to_string(&op).unwrap();
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&serialized).unwrap(),
         serde_json::json!({"op": "dispatch", "job": {"id": "j1", "booth": "someone/else", "ops": []}})
     );
     let back: effector_protocol::HostOp = serde_json::from_str(&serialized).unwrap();
-    assert!(matches!(&back, effector_protocol::HostOp::Dispatch { job: j } if *j == job));
+    assert!(
+        matches!(&back, effector_protocol::HostOp::Dispatch { job: j } if j.to_json().unwrap() == job)
+    );
 }
 
 #[test]

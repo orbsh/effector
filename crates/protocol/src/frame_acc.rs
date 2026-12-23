@@ -2,9 +2,10 @@
 //!
 //! The fixed frame vocabulary (`Frame` and everything it reaches) is the declared acc layout
 //! (`AccWire`): positional fields, one presence bitmap for the optionals, no field names.
-//! `Payload` is an `acc::Value` written inline with acc's variant layer (ADR-0011); `serde_json`
-//! fields ride the same variant layer. `FRAME_ACC_VERSION` is the frame schema identity: the
-//! layout is positional, so any shape change bumps it and the JSON fallback carries the mismatch.
+//! Every value-bearing field is a `Payload` (an `acc::Value` written inline with acc's variant
+//! layer, ADR-0011); no frame field is a `serde_json::Value`. `FRAME_ACC_VERSION` is the frame
+//! schema identity: the layout is positional, so any shape change bumps it and the JSON fallback
+//! carries the mismatch.
 
 use std::fmt;
 
@@ -20,8 +21,9 @@ use crate::{
 };
 
 /// Frame schema identity (ADR-0010 §4, ADR-0011). Bump on any change to `Frame` or a reachable
-/// type. 2: the payload is an inline variant value instead of a CBOR bytes cell.
-pub const FRAME_ACC_VERSION: u16 = 2;
+/// type. 2: the payload is an inline variant value instead of a CBOR bytes cell. 3: every value
+/// field (op args/instruction/job, tool/host outcome) is a `Payload` instead of `serde_json::Value`.
+pub const FRAME_ACC_VERSION: u16 = 3;
 
 /// Why a frame could not be encoded or decoded as acc.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,7 +49,24 @@ impl From<Error> for FrameCodecError {
 
 /// Encode one frame as a framed acc document (`VERSION` byte + value).
 pub fn encode_frame_acc(frame: &Frame) -> Result<Vec<u8>, FrameCodecError> {
-    Ok(acc::encode_frame(frame)?)
+    let mut out = Vec::new();
+    encode_frame_acc_into(frame, &mut out)?;
+    Ok(out)
+}
+
+/// [`encode_frame_acc`] into a caller-owned buffer, reusing its allocation across frames.
+pub fn encode_frame_acc_into(
+    frame: &Frame,
+    out: &mut Vec<u8>,
+) -> Result<(), FrameCodecError> {
+    let mut w = acc::Writer::with_buffer(std::mem::take(out));
+    let result = (|| -> Result<(), FrameCodecError> {
+        w.put_u8(acc::VERSION);
+        frame.encode(&mut w)?;
+        Ok(())
+    })();
+    *out = w.into_vec();
+    result
 }
 
 /// Decode one framed acc document back into a frame.
@@ -147,7 +166,7 @@ static TOOL_RESULT_DESC: TypeDesc = TypeDesc {
         },
         FieldDesc {
             name: "outcome",
-            ty: "Result<serde_json::Value, String>",
+            ty: "Result<Payload, String>",
             optional: false,
             child: None,
         },
@@ -167,7 +186,7 @@ static HOST_RESULT_DESC: TypeDesc = TypeDesc {
         },
         FieldDesc {
             name: "outcome",
-            ty: "Result<serde_json::Value, String>",
+            ty: "Result<Payload, String>",
             optional: false,
             child: None,
         },
@@ -351,14 +370,14 @@ impl Decode for ToolCall {
 }
 
 // ---------------------------------------------------------------------------------------------
-// ToolResult / HostResult: manual because `outcome` is `Result<JsonValue, String>`
+// ToolResult / HostResult: manual because `outcome` is `Result<Payload, String>`
 // ---------------------------------------------------------------------------------------------
 
-fn encode_outcome(outcome: &Result<JsonValue, String>, w: &mut Writer) -> Result<(), Error> {
+fn encode_outcome(outcome: &Result<Payload, String>, w: &mut Writer) -> Result<(), Error> {
     match outcome {
         Ok(value) => {
             w.put_u8(0);
-            value.encode(w)
+            <Payload as Encode>::encode(value, w)
         }
         Err(message) => {
             w.put_u8(1);
@@ -367,9 +386,9 @@ fn encode_outcome(outcome: &Result<JsonValue, String>, w: &mut Writer) -> Result
     }
 }
 
-fn decode_outcome(r: &mut Reader<'_>) -> Result<Result<JsonValue, String>, Error> {
+fn decode_outcome(r: &mut Reader<'_>) -> Result<Result<Payload, String>, Error> {
     match r.get_u8()? {
-        0 => Ok(Ok(JsonValue::decode(r)?)),
+        0 => Ok(Ok(<Payload as Decode>::decode(r)?)),
         1 => Ok(Err(String::decode(r)?)),
         tag => Err(Error::Tag(tag, "outcome")),
     }
@@ -457,7 +476,7 @@ mod tests {
             }),
             Frame::Result(ToolResult {
                 call_id: "call-1".into(),
-                outcome: Ok(serde_json::json!({"done": true})),
+                outcome: Ok(Payload::from_json(&serde_json::json!({"done": true}))),
             }),
             Frame::Result(ToolResult {
                 call_id: "call-2".into(),
@@ -504,7 +523,7 @@ mod tests {
                     target_type: "booth".into(),
                     target_key: "a".into(),
                     handler: "run".into(),
-                    args: serde_json::json!({"n": 1}),
+                    args: Payload::from_json(&serde_json::json!({"n": 1})),
                 },
             })),
             Frame::Host(HostFrame::Call(HostCall {
@@ -531,7 +550,7 @@ mod tests {
             })),
             Frame::Host(HostFrame::Result(HostResult {
                 host_call_id: "h1".into(),
-                outcome: Ok(JsonValue::Null),
+                outcome: Ok(Payload::from_json(&JsonValue::Null)),
             })),
             Frame::Host(HostFrame::Result(HostResult {
                 host_call_id: "h2".into(),
@@ -542,14 +561,14 @@ mod tests {
             host_call_id: "h5".into(),
             call_id: "call-1".into(),
             op: HostOp::StoreEmit {
-                instruction: serde_json::json!({"collection": "c", "op": "get"}),
+                instruction: Payload::from_json(&serde_json::json!({"collection": "c", "op": "get"})),
             },
         })));
         frames.push(Frame::Host(HostFrame::Call(HostCall {
             host_call_id: "h6".into(),
             call_id: "call-1".into(),
             op: HostOp::Dispatch {
-                job: serde_json::json!({"id": "j1"}),
+                job: Payload::from_json(&serde_json::json!({"id": "j1"})),
             },
         })));
         frames

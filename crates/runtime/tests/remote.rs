@@ -101,7 +101,7 @@ async fn fake_control_plane(listener: TcpListener, code: CodeRef) {
         Frame::Result(ToolResult { call_id, outcome }) => {
             assert_eq!(call_id, "c-1");
             assert_eq!(
-                outcome.unwrap(),
+                outcome.unwrap().to_json().unwrap(),
                 serde_json::json!({"done": true, "value": {"doubled": 6}})
             );
         }
@@ -236,7 +236,7 @@ async fn code_ref_fetch_verify_cache_and_mismatch_rejection() {
             Frame::Result(r) => {
                 assert_eq!(r.call_id, "c-link");
                 assert_eq!(
-                    r.outcome.unwrap(),
+                    r.outcome.unwrap().to_json().unwrap(),
                     serde_json::json!({"done": true, "value": {"tripled": 15}})
                 );
             }
@@ -271,7 +271,7 @@ async fn code_ref_fetch_verify_cache_and_mismatch_rejection() {
             Frame::Result(r) => {
                 assert_eq!(r.call_id, "c-cached");
                 assert_eq!(
-                    r.outcome.unwrap(),
+                    r.outcome.unwrap().to_json().unwrap(),
                     serde_json::json!({"done": true, "value": {"tripled": 6}})
                 );
             }

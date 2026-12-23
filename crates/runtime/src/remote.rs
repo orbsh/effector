@@ -211,7 +211,7 @@ async fn serve_connection(
                     .await;
                     let _ = tx.send(Frame::Result(ToolResult {
                         call_id: call.call_id.clone(),
-                        outcome: result,
+                        outcome: result.map(|value| effector_protocol::Payload::from_json(&value)),
                     }));
                     // The call is over, so its control entry goes: the map's length
                     // is what the lease reads to decide whether work is in flight,
@@ -278,7 +278,14 @@ async fn serve_connection(
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 if let Some(tx) = pending.remove(&hr.host_call_id) {
-                    let _ = tx.send(hr.outcome);
+                    let outcome = match hr.outcome {
+                        Ok(payload) => match payload.to_json() {
+                            Ok(value) => Ok(value),
+                            Err(err) => Err(err.to_string()),
+                        },
+                        Err(message) => Err(message),
+                    };
+                    let _ = tx.send(outcome);
                 }
                 // Unknown id: the caller timed out — drop the late result.
             }
@@ -603,7 +610,7 @@ fn build_host_bridge(
                         target_type: gs_s("type"),
                         target_key: gs_s("key"),
                         handler: gs_s("handler"),
-                        args: gs("args"),
+                        args: gs("args").into(),
                     }
                 }
                 _ => return Err(anyhow::anyhow!("host op `{name}` has no builder")),
@@ -681,7 +688,7 @@ fn build_host_bridge(
                         target_type: gs_s("type"),
                         target_key: gs_s("key"),
                         handler: gs_s("handler"),
-                        args: gs("args"),
+                        args: gs("args").into(),
                     },
                     HostOpArm::Next => HostOp::IterateNext {
                         stream_id: gs_s("stream_id"),
@@ -692,7 +699,7 @@ fn build_host_bridge(
                     HostOpArm::StoreEmit => HostOp::StoreEmit {
                         // The decoded argument IS the instruction —
                         // carried as data, schema-blind (see above).
-                        instruction: m.clone(),
+                        instruction: m.clone().into(),
                     },
                     HostOpArm::Emit => HostOp::Emit {
                         // ctx.emit over the wire: the script passed
@@ -706,7 +713,7 @@ fn build_host_bridge(
                         // The script passed the job envelope; carried whole, because
                         // which fields a job has is the control plane's rule, not the
                         // node's (ADR-0005 §2 — the node never parses it).
-                        job: m.clone(),
+                        job: m.clone().into(),
                     },
                     HostOpArm::TimerRegister => HostOp::TimerRegister {
                         // `at_ms` is a DELAY from now, computed by the caller
