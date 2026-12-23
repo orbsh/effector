@@ -41,6 +41,13 @@ acc 的原生值（`acc::Value`：`Null`、`Bool`、`Int(i64)`、`Uint(u64)`、`
 - 动态/类型化的桥是一棵树：摊位用 acc JSON 描述符声明的 schema 能把 payload 编码成声明格，值模型同一。aura ADR-0063（payload 保持动态；没有事件 schema 注册表）不变。
 - 随代码落地的见证：含 bytes 与混类型 map 的 variant 往返逐字节一致；带字节串的 payload 在 acc 编解码器的控制链路上存活、在 JSON 文本编解码器上按名拒绝；aura 的 MQ 行仍把 bytes 存为 `Variant::Bytes`；`FRAME_ACC_VERSION` 2 下 remote-effector 往返与二进制握手测试通过。
 
+## 落地（2026-12-23）
+
+- `effector-protocol`（`payload.rs`）：`Payload(acc::Value)`；通过 `acc::encode_value_with_spec` / `decode_value_with_spec` 配 `Spec::Variant` 编解码；严格 `to_json` / `from_json` 与展示拼写；serde `Serialize`/`Deserialize` 走严格 JSON 投影；`ciborium` 移到 dev-dependency。
+- `effector-protocol`（`frame_acc.rs`）：payload 作为一个 variant 值内联写入（`TypedCell for acc::Value`），`FRAME_ACC_VERSION = 2`；每个帧变体往返通过，bytes 与顺序见证通过。
+- aura（`crates/realm`）：`value.rs::payload_to_dyn` 把 `acc::Value` 映射进 okm 的 `Variant`；`events.rs` / `mq.rs` 构造并存放 acc 值；`mq_okm::a_byte_payload_is_stored_as_bytes` 保持通过；`aura-engine` 的 remote-effector 往返在 `FRAME_ACC_VERSION` 2 的 acc 编解码器上通过。
+- prism 与 gravity 的 lock 跟随 effector `f9fe357` 与 aura `67cf79f`；workspace 测试通过。
+
 ## 相关记录
 
 ADR-0009（跳上是值，边界才 JSON——编码被本记录取代）、ADR-0010（控制链路的帧是 acc——payload 条款被本记录取代）、aura ADR-0063（payload 保持动态）、acc ADR-0010（动态值可作字段或根）、acc ADR-0012（逐条目的 map 键形态）、acc `docs/internals/wire-format.md` §4 与 §6、acc `docs/schema-descriptor.md`、acc ADR-0004（JSON Schema 是交换格式）。

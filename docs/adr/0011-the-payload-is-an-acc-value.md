@@ -41,6 +41,13 @@ One more fact makes the value model worth aligning: the same `acc::Value` tree e
 - The dynamic/typed bridge is one tree: a booth schema in acc's JSON descriptor turns a payload into declared cells with the same value model. aura ADR-0063 (the payload stays dynamic; no event schema registry) is unchanged.
 - Witnesses to land with the code: the variant round trip is byte-identical for a map with bytes and mixed types; a payload with bytes survives the control link on the acc codec and is refused by name on the JSON-text codec; aura's MQ row stores bytes as `Variant::Bytes`; the remote-effector round trip and the binary handshake test pass with `FRAME_ACC_VERSION` 2.
 
+## Landed (2026-12-23)
+
+- `effector-protocol` (`payload.rs`): `Payload(acc::Value)`; variant encode/decode through `acc::encode_value_with_spec` / `decode_value_with_spec` with `Spec::Variant`; strict `to_json` / `from_json` and the display spelling; serde `Serialize`/`Deserialize` through the strict JSON projection; `ciborium` moved to a dev-dependency.
+- `effector-protocol` (`frame_acc.rs`): the payload is written inline as one variant value (`TypedCell for acc::Value`), `FRAME_ACC_VERSION = 2`; every frame variant round-trips and the bytes-and-order witness passes.
+- aura (`crates/realm`): `value.rs::payload_to_dyn` maps `acc::Value` into okm's `Variant`; `events.rs` / `mq.rs` build and store acc values; `mq_okm::a_byte_payload_is_stored_as_bytes` stays green; the `aura-engine` remote-effector round trip passes over the acc codec at `FRAME_ACC_VERSION` 2.
+- prism and gravity locks follow effector `f9fe357` and aura `67cf79f`; workspace tests pass.
+
 ## Related records
 
 ADR-0009 (the value at hops, JSON at edges — encoding superseded here), ADR-0010 (the control link's frames are acc — payload clause superseded here), aura ADR-0063 (the payload stays dynamic), acc ADR-0010 (dynamic values as fields and roots), acc ADR-0012 (per-entry map key form), acc `docs/internals/wire-format.md` §4 and §6, acc `docs/schema-descriptor.md`, acc ADR-0004 (JSON Schema is an interchange).
