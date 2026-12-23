@@ -41,4 +41,4 @@ ADR-0009 settled the payload at the hops (`Payload` over `ciborium::Value`); it 
 
 - `crates/protocol`: `AccWire` derives on the frame types, manual `acc::Encode`/`Decode` for the fields whose Rust types cannot derive (`ToolCall` inline `Encoding`, `ToolResult`/`HostResult` outcomes, `Attachment` bytes, `Payload` transparent CBOR bytes), `FRAME_ACC_VERSION`, `encode_frame_acc`/`decode_frame_acc`, and round-trip tests for every `Frame` variant.
 - `crates/runtime` (`remote.rs`): the node offers `acc_frames` in `Register` and switches its writer to acc when the gateway answers `Registered` as a binary message; readers accept text or binary.
-- aura `crates/engine/src/effectors.rs`: the gateway accepts the offer, replies `Registered` in acc when the offered version matches, and writes acc frames on that connection.
+- aura `crates/engine/src/effectors.rs` and prism `crates/prism/src/effectors.rs`: both gateways accept the offer, reply `Registered` in acc when the offered version matches, and write acc frames on that connection.

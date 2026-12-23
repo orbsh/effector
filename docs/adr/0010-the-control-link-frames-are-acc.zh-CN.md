@@ -41,4 +41,4 @@ ADR-0009 定了跳上的 payload（`Payload` 包 `ciborium::Value`）；它明�
 
 - `crates/protocol`：帧类型加 `AccWire` derive，不能 derive 的字段手写 `acc::Encode`/`Decode`（`ToolCall` 内联的 `Encoding`、`ToolResult`/`HostResult` 的 outcome、`Attachment` 的 bytes、`Payload` 透明 CBOR 字节）、`FRAME_ACC_VERSION`、`encode_frame_acc`/`decode_frame_acc`，以及每个 `Frame` 变体的往返测试。
 - `crates/runtime`（`remote.rs`）：节点在 `Register` 里提供 `acc_frames`，网关用二进制消息回 `Registered` 时 writer 切到 acc；reader 文本/二进制都接。
-- aura `crates/engine/src/effectors.rs`：网关接住提供，版本一致时用 acc 回 `Registered`，之后该连接写 acc 帧。
+- aura `crates/engine/src/effectors.rs` 与 prism `crates/prism/src/effectors.rs`：两个网关都接住提供，版本一致时用 acc 回 `Registered`，之后该连接写 acc 帧。
