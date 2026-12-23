@@ -25,7 +25,7 @@ use crate::ToolCall;
 
 /// One job, as submitted. `id` is the idempotency key: a replayed submission must not run twice,
 /// which is what makes an at-least-once delivery channel safe.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, acc_derive::AccWire)]
 pub struct Job {
     /// The idempotency key, minted by the booth (or by whatever retries on its behalf).
     pub id: String,
@@ -81,7 +81,7 @@ pub struct Attachment {
 
 /// Where a job may run. Absent means "anywhere that can carry it", which is the only thing a job
 /// that has no opinion should have to say.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, acc_derive::AccWire)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum Placement {
     /// Any node whose carriers cover the ops. The realm picks by locality and load.
@@ -102,7 +102,7 @@ pub enum Placement {
 
 /// The lifetime a job claims. This is not a timeout (the node's lease owns that) — it says which
 /// state the work is allowed to become part of.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, acc_derive::AccWire)]
 #[serde(rename_all = "snake_case")]
 pub enum Scope {
     /// Ends with the turn that submitted it. The degenerate, safest case.
@@ -117,7 +117,7 @@ pub enum Scope {
 }
 
 /// One call plus the two things a raw `ToolCall` cannot say about itself.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, acc_derive::AccWire)]
 pub struct Op {
     /// The operation, in the shape the platform already dispatches.
     pub call: ToolCall,
@@ -132,7 +132,7 @@ pub struct Op {
 
 /// The ctx services an op asks for, named rather than stringly-typed so a typo cannot silently
 /// become "not requested".
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, acc_derive::AccWire)]
 pub struct Need {
     /// The booth's store namespace (read/write as granted).
     #[serde(default)]
@@ -153,7 +153,7 @@ pub struct Need {
 /// `Never` exists for a reason: a step with a side effect (a push, a write, a message that leaves)
 /// must be able to say "do not run this twice", and a default of retry-on-failure would aim that
 /// footgun at exactly the steps where it hurts most.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, acc_derive::AccWire)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum OnError {
     /// One attempt. Failure is recorded as the op's answer and the job's own policy (if any)
@@ -173,7 +173,7 @@ pub enum OnError {
 }
 
 /// What a job may touch, declared by name.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, acc_derive::AccWire)]
 pub struct ResourceReq {
     /// How an op refers to it.
     pub name: String,
@@ -184,7 +184,7 @@ pub struct ResourceReq {
 
 /// The kinds of resource a job can ask for. Deliberately closed: a new kind is a decision about
 /// what the platform will create, not a string an executor may interpret.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, acc_derive::AccWire)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ResourceKind {
     /// A repository at a revision. The rev is pinned: a job that runs twice must see the same tree.
@@ -197,7 +197,7 @@ pub enum ResourceKind {
 
 /// Read or write. Absent means read, because the cheapest thing to grant is the one that cannot
 /// change anything.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, acc_derive::AccWire)]
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
     #[default]

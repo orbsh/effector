@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 /// envelope ADR-0036 — the Invoke kind retired: every dispatch job is a
 /// stream op, invoke is the stream whose first round is terminal,
 /// `IterateStart` with a plain handler reply is exactly an invoke).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, acc_derive::AccWire)]
 #[serde(rename_all = "snake_case")]
 pub enum CallKind {
     /// Begin a stream: run the handler as a producer under `stream` id.
@@ -134,7 +134,7 @@ pub struct ToolCall {
 /// against this hash (mismatch = error, never a silent accept), and
 /// caches by hash — a discardable hot layer, same legitimacy tier as the
 /// executor itself.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, acc_derive::AccWire)]
 pub struct CodeRef {
     pub url: String,
     /// Lowercase hex.
@@ -186,7 +186,7 @@ pub fn dial_url(base: &str, token: &str) -> String {
 /// authority. `Container` — the node IS the container's root process (ADR-0003 §10): its filesystem
 /// is the container's, and anything it spawns is inside it. The class is a property of the DEPLOYMENT,
 /// not of a call, which is why it is declared once at the dial and a call can only REQUIRE one.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, acc_derive::AccWire)]
 #[serde(rename_all = "snake_case")]
 pub enum NodeClass {
     /// The node is a process on somebody's machine. The DEFAULT for a NODE (that is what an
@@ -203,6 +203,11 @@ pub fn container_class() -> NodeClass {
     NodeClass::Container
 }
 
+/// serde skip helper for `Frame::Register::acc_frames` (ADR-0010): 0 is the absent spelling.
+fn is_zero_u16(value: &u16) -> bool {
+    *value == 0
+}
+
 impl NodeClass {
     pub fn as_str(&self) -> &'static str {
         match self {
@@ -214,7 +219,7 @@ impl NodeClass {
 
 /// Transport envelope over the outbound connection (Phase 3). The control
 /// plane sends exactly one frame per WS message; the effector replies likewise.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, acc_derive::AccWire)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Frame {
     /// Effector to control plane, once per connection, and the FIRST frame it sends: what
@@ -242,6 +247,11 @@ pub enum Frame {
         /// (ADR-0005 §2b).
         #[serde(default)]
         machine: String,
+        /// ADR-0010: the acc schema version this node can exchange on this link (0 = JSON only).
+        /// The gateway answers `Registered` in acc binary iff this equals its own
+        /// `FRAME_ACC_VERSION`; a JSON reply means "stay on JSON".
+        #[serde(default, skip_serializing_if = "is_zero_u16")]
+        acc_frames: u16,
     },
     /// Control plane to effector: a `Register` was accepted.
     Registered,
@@ -320,14 +330,14 @@ pub enum Frame {
 }
 
 /// One host-function round trip (ctx over the wire).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, acc_derive::AccWire)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum HostFrame {
     Call(HostCall),
     Result(HostResult),
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, acc_derive::AccWire)]
 pub struct HostCall {
     pub host_call_id: String,
     /// The enclosing ToolCall's id — the control plane resolves the ctx
@@ -341,7 +351,7 @@ pub struct HostCall {
 /// `store_emit` carries one okm Collection instruction as data — the
 /// wire moves facts for the receiver to execute, it never parses them
 /// (the schema lives with the type registration).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, acc_derive::AccWire)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum HostOp {
     Invoke {
@@ -458,6 +468,11 @@ pub use job::{
 mod payload;
 
 pub use payload::{Payload, PayloadError, PayloadValue};
+
+mod frame_acc;
+pub use frame_acc::{
+    decode_frame_acc, encode_frame_acc, FrameCodecError, FRAME_ACC_VERSION,
+};
 
 /// A byte payload that stays bytes.
 ///

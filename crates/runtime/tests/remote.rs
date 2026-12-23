@@ -53,6 +53,7 @@ async fn fake_control_plane(listener: TcpListener, code: CodeRef) {
             carriers,
             class,
             machine,
+            acc_frames: _,
         } => {
             assert_eq!(node_alias, "test-node");
             assert!(carriers.contains(&"steel".to_string()));
@@ -489,4 +490,88 @@ async fn a_plane_that_accepts_and_goes_silent_ends_a_leased_node() {
         "it waited far past its first grace ({elapsed:?})"
     );
     drop(plane);
+}
+
+/// ADR-0010: the node offers `acc_frames` in `Register`; when the plane answers `Registered` as an
+/// acc binary message, both directions settle on acc binary frames.
+#[tokio::test]
+async fn a_node_settles_the_acc_codec_when_the_plane_answers_binary() {
+    use effector_protocol::{
+        decode_frame_acc, encode_frame_acc, NodeClass, Payload, FRAME_ACC_VERSION,
+    };
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let plane = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+        let (mut sink, mut stream) = ws.split();
+
+        let msg = stream.next().await.unwrap().unwrap();
+        let Message::Text(text) = msg else {
+            panic!("Register opens on JSON text");
+        };
+        match serde_json::from_str::<Frame>(&text).unwrap() {
+            Frame::Register { acc_frames, .. } => {
+                assert_eq!(acc_frames, FRAME_ACC_VERSION);
+            }
+            other => panic!("expected Register, got {other:?}"),
+        }
+        sink.send(Message::Binary(
+            encode_frame_acc(&Frame::Registered).unwrap().into(),
+        ))
+        .await
+        .unwrap();
+
+        let call = ToolCall {
+            requires: NodeClass::Host,
+            call_id: "c-acc".into(),
+            kind: effector_protocol::CallKind::IterateStart,
+            stream: Some("s-1".into()),
+            executor: "e/k".into(),
+            entry: "execute".into(),
+            language: "no-such-carrier".into(),
+            encoding: induction_protocol::Encoding::Json,
+            args: Payload::from_json(&serde_json::json!({})),
+            code: CodeRef {
+                url: "http://127.0.0.1:1/code".into(),
+                sha256: "00".into(),
+            },
+        };
+        sink.send(Message::Binary(
+            encode_frame_acc(&Frame::Call(call)).unwrap().into(),
+        ))
+        .await
+        .unwrap();
+
+        let msg = tokio::time::timeout(std::time::Duration::from_secs(10), stream.next())
+            .await
+            .expect("a result must come back")
+            .unwrap()
+            .unwrap();
+        let Message::Binary(bytes) = msg else {
+            panic!("the settled link writes acc binary frames");
+        };
+        match decode_frame_acc(&bytes).unwrap() {
+            Frame::Result(ToolResult { call_id, outcome }) => {
+                assert_eq!(call_id, "c-acc");
+                assert!(outcome.is_err(), "an unknown carrier is an error value");
+            }
+            other => panic!("expected Result, got {other:?}"),
+        }
+    });
+
+    let config = EffectorConfig {
+        class: effector_config::Class::Host,
+        control_plane_url: format!("ws://127.0.0.1:{port}"),
+        token: TOKEN.into(),
+        capabilities: CapabilitySurface {
+            carriers: vec!["steel".into()],
+            node_alias: "acc-node".into(),
+            machine: None,
+        },
+        lease: Default::default(),
+    };
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(3), remote::run(config)).await;
+    plane.await.unwrap();
 }

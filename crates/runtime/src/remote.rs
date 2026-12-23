@@ -17,6 +17,36 @@ use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
 use tokio_tungstenite::tungstenite::Message;
 
+/// Wire codec of one connection (ADR-0010): settled at the handshake. Both readers decode text
+/// as JSON and binary as acc unconditionally; the writer follows the settled codec.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FrameCodec {
+    Json,
+    Acc,
+}
+
+fn decode_frame_message(msg: &Message) -> Result<Option<Frame>> {
+    match msg {
+        Message::Text(text) => Ok(Some(serde_json::from_str::<Frame>(text)?)),
+        Message::Binary(bytes) => Ok(Some(
+            effector_protocol::decode_frame_acc(bytes)
+                .map_err(|err| anyhow::anyhow!("acc frame: {err}"))?,
+        )),
+        _ => Ok(None),
+    }
+}
+
+fn encode_frame_message(codec: FrameCodec, frame: &Frame) -> Result<Message> {
+    match codec {
+        FrameCodec::Json => Ok(Message::Text(serde_json::to_string(frame)?)),
+        FrameCodec::Acc => Ok(Message::Binary(
+            effector_protocol::encode_frame_acc(frame)
+                .map_err(|err| anyhow::anyhow!("acc frame: {err}"))?
+                .into(),
+        )),
+    }
+}
+
 /// Serve one connection until it drops. Reconnect loop lives in `run`.
 /// Why a served connection ended. The difference matters to `run`: a lease that ran
 /// out is this node's own decision to leave, a remote close is not (ADR-0003).
@@ -62,6 +92,8 @@ async fn serve_connection(
         // Which box this is (effector ADR-0006). Stated by the deployment if it said so,
         // otherwise read from the platform; empty means unidentified.
         machine: machine_identity(config),
+        // ADR-0010: offer the acc frame codec at this schema version; the reply's form settles it.
+        acc_frames: effector_protocol::FRAME_ACC_VERSION,
     };
     sink.send(Message::Text(serde_json::to_string(&register)?))
         .await?;
@@ -71,21 +103,29 @@ async fn serve_connection(
     // container the lease exists to end; the bound is the lease's first grace, so a host node
     // (no lease) waits exactly as long as it always did.
     let acceptance = async {
-        match stream.next().await {
-            Some(Ok(Message::Text(text))) => match serde_json::from_str::<Frame>(&text)? {
-                Frame::Registered => Ok(()),
-                other => anyhow::bail!("expected Registered, got {other:?}"),
-            },
-            Some(Err(e)) => Err(anyhow::Error::from(e)),
-            _ => anyhow::bail!("control plane closed before registration"),
+        let msg = match stream.next().await {
+            Some(Ok(msg)) => msg,
+            Some(Err(e)) => return Err(anyhow::Error::from(e)),
+            None => anyhow::bail!("control plane closed before registration"),
+        };
+        let is_acc = matches!(&msg, Message::Binary(_));
+        match decode_frame_message(&msg)? {
+            Some(Frame::Registered) => Ok(is_acc),
+            Some(other) => anyhow::bail!("expected Registered, got {other:?}"),
+            None => anyhow::bail!("unexpected message before registration"),
         }
     };
-    match config.lease.first_grace() {
+    let acc_link = match config.lease.first_grace() {
         Some(grace) => tokio::time::timeout(grace, acceptance)
             .await
             .map_err(|_| anyhow::anyhow!("no registered frame within {grace:?}"))??,
         None => acceptance.await?,
-    }
+    };
+    let codec = if acc_link {
+        FrameCodec::Acc
+    } else {
+        FrameCodec::Json
+    };
 
     // Bidirectional loop: a writer task drains an mpsc into the sink; the
     // reader dispatches incoming frames. Host calls (ctx bridge) flow
@@ -95,7 +135,7 @@ async fn serve_connection(
     let writer = tokio::spawn(async move {
         while let Some(frame) = rx.recv().await {
             if sink
-                .send(Message::Text(serde_json::to_string(&frame)?))
+                .send(encode_frame_message(codec, &frame)?)
                 .await
                 .is_err()
             {
@@ -134,8 +174,10 @@ async fn serve_connection(
             writer.abort();
             return Ok(Closing::Remote);
         };
-        let Message::Text(text) = msg? else { continue };
-        let frame: Frame = serde_json::from_str(&text)?;
+        let msg = msg?;
+        let Some(frame) = decode_frame_message(&msg)? else {
+            continue;
+        };
         match frame {
             Frame::Call(call) => {
                 served = served.saturating_add(1);
@@ -990,14 +1032,17 @@ pub async fn register_once(config: &EffectorConfig) -> Result<()> {
         // Which box this is (effector ADR-0006). Stated by the deployment if it said so,
         // otherwise read from the platform; empty means unidentified.
         machine: machine_identity(config),
+        // ADR-0010: offer the acc frame codec at this schema version; the reply's form settles it.
+        acc_frames: effector_protocol::FRAME_ACC_VERSION,
     };
     ws.send(Message::Text(serde_json::to_string(&register)?))
         .await?;
     match ws.next().await {
-        Some(Ok(Message::Text(text))) => match serde_json::from_str::<Frame>(&text)? {
-            Frame::Registered => Ok(()),
-            Frame::Refused { reason } => anyhow::bail!("refused: {reason}"),
-            other => anyhow::bail!("expected Registered or Refused, got {other:?}"),
+        Some(Ok(msg)) => match decode_frame_message(&msg)? {
+            Some(Frame::Registered) => Ok(()),
+            Some(Frame::Refused { reason }) => anyhow::bail!("refused: {reason}"),
+            Some(other) => anyhow::bail!("expected Registered or Refused, got {other:?}"),
+            None => anyhow::bail!("unexpected message before registration answer"),
         },
         Some(Err(e)) => Err(e.into()),
         _ => anyhow::bail!("control plane closed without answering"),

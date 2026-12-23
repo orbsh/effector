@@ -17,6 +17,9 @@ induction-protocol = { git = "https://github.com/orbsh/induction", branch = "mai
 # ADR-0009: the payload type is a CBOR value, so the codec is a dependency of the types, not only
 # of the test that asserted both spellings.
 ciborium = "0.2"
+# ADR-0010: the control link's frames are acc documents on binary WS messages.
+acc = { git = "https://github.com/orbsh/acc", branch = "main" }
+acc_derive = { git = "https://github.com/orbsh/acc", branch = "main" }
 
 [dev-dependencies]
 # The contract test asserts the node's declaration defaults; the protocol itself

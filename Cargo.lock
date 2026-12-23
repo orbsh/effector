@@ -5,10 +5,20 @@ version = 4
 [[package]]
 name = "acc"
 version = "0.10.4"
-source = "git+https://github.com/orbsh/acc?branch=main#0359e4fa7149af79d248ccf2eeb603460ba1fd93"
+source = "git+https://github.com/orbsh/acc?branch=main#283b994f75515718dfa74f65bbf245ce430a9420"
 dependencies = [
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "acc_derive"
+version = "0.10.4"
+source = "git+https://github.com/orbsh/acc?branch=main#283b994f75515718dfa74f65bbf245ce430a9420"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -524,6 +534,8 @@ dependencies = [
 name = "effector-protocol"
 version = "0.2.0"
 dependencies = [
+ "acc",
+ "acc_derive",
  "anyhow",
  "ciborium",
  "effector-config",
