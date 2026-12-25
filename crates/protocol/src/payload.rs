@@ -368,9 +368,7 @@ impl<'de> Deserialize<'de> for Payload {
             }
         }
 
-        deserializer
-            .deserialize_any(PayloadVisitor)
-            .map(|payload| payload)
+        deserializer.deserialize_any(PayloadVisitor)
     }
 }
 

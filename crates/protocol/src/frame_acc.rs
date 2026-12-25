@@ -14,7 +14,6 @@ use acc::{
     Writer,
 };
 use induction_protocol::Encoding;
-use serde_json::Value as JsonValue;
 
 use crate::{
     Attachment, CallKind, CodeRef, Frame, HostResult, NodeClass, Payload, ToolCall, ToolResult,
@@ -436,6 +435,7 @@ mod tests {
 
     use super::*;
     use crate::job::{Job, Mode, OnError, Op, Placement, ResourceKind, ResourceReq, Scope};
+    use serde_json::Value as JsonValue;
     use crate::{HostCall, HostFrame, HostOp};
 
     fn call() -> ToolCall {
