@@ -13,7 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 # A parked run crosses as bytes (score's journal); the wire is JSON, so base64.
-base64 = "0.22"
+base64 = "0.23"
 effector-protocol = { path = "../protocol" }
 effector-config = { path = "../config" }
 # The pipe protocol's vocabulary has its own home (Induction): the env name the
@@ -24,28 +24,27 @@ induction-protocol = { git = "https://github.com/orbsh/induction", branch = "mai
 # the CHANNEL half (dual codec, fifo batch-EOF, reaping) stays here,
 # it is the carrier's own job (sync bridge, spawn_blocking model)
 induction-host = { git = "https://github.com/orbsh/induction", branch = "main" }
-serde = { workspace = true }
 serde_json = { workspace = true }
 anyhow = "1"
 libc = "0.2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util"] }
-tokio-tungstenite = "0.24"
+tokio-tungstenite = "0.30"
 # A `sql` grant is a REMOTE database, so the node speaks the wire protocol itself: a `psql` shell-out
 # cannot answer typed rows, and asking a machine to install a client is what the grant exists to undo.
 tokio-postgres = { version = "0.7", features = ["with-serde_json-1", "with-chrono-0_4", "with-uuid-1"] }
-tokio-postgres-rustls = "0.13"
+tokio-postgres-rustls = "0.14"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 webpki-roots = "1"
 bytes = "1"
 chrono = { version = "0.4", default-features = false, features = ["std", "serde"] }
 uuid = { version = "1", default-features = false }
-ureq = "2"
-sha2 = "0.10"
+ureq = "3"
+sha2 = "0.11"
 hex = "0.4"
 futures-util = "0.3"
-steel-core = { version = "0.7", optional = true }
+steel-core = { version = "0.8", optional = true }
 im-rc = { version = "15.1.0", optional = true }
-pyo3 = { version = "0.29", optional = true, features = ["auto-initialize"] }
+pyo3 = { version = "0.30", optional = true, features = ["auto-initialize"] }
 okm-py = { git = "https://github.com/orbsh/okm", branch = "main", default-features = false, optional = true }
 okm-steel = { git = "https://github.com/orbsh/okm", branch = "main", optional = true }
 # score (ADR-0007): the graph language whose steps a host answers. A Rust library,
@@ -69,7 +68,7 @@ python = ["dep:pyo3", "dep:okm-py"]
 tempfile = "3"
 okm-core = { git = "https://github.com/orbsh/okm", branch = "main", default-features = false }
 okm-wire = { git = "https://github.com/orbsh/okm", branch = "main" }
-base64 = "0.22"
+base64 = "0.23"
 # The interrupt fixture is a real guest, so the test rides the same shim a deployed
 # guest does rather than hand-writing the frame loop.
 induction-guest = { git = "https://github.com/orbsh/induction", branch = "main" }

@@ -38,7 +38,7 @@ fn decode_frame_message(msg: &Message) -> Result<Option<Frame>> {
 
 fn encode_frame_message(codec: FrameCodec, frame: &Frame) -> Result<Message> {
     match codec {
-        FrameCodec::Json => Ok(Message::Text(serde_json::to_string(frame)?)),
+        FrameCodec::Json => Ok(Message::Text(serde_json::to_string(frame)?.into())),
         FrameCodec::Acc => Ok(Message::Binary(
             effector_protocol::encode_frame_acc(frame)
                 .map_err(|err| anyhow::anyhow!("acc frame: {err}"))?
@@ -95,7 +95,7 @@ async fn serve_connection(
         // ADR-0010: offer the acc frame codec at this schema version; the reply's form settles it.
         acc_frames: effector_protocol::FRAME_ACC_VERSION,
     };
-    sink.send(Message::Text(serde_json::to_string(&register)?))
+    sink.send(Message::Text(serde_json::to_string(&register)?.into()))
         .await?;
 
     // Await acceptance before serving calls — but not forever. A plane that accepts the socket
@@ -1002,11 +1002,14 @@ impl Default for CodeCache {
 /// hash (hex, asserted by the frame — never parsed from the URL).
 fn fetch_verified(url: &str, expected_sha256: &str) -> anyhow::Result<Vec<u8>> {
     let resp = ureq::get(url)
-        .timeout(std::time::Duration::from_secs(30))
+        .config()
+        .timeout_global(Some(std::time::Duration::from_secs(30)))
+        .build()
         .call()
         .map_err(|e| anyhow::anyhow!("link fetch {url}: {e}"))?;
     let mut bytes = Vec::new();
-    resp.into_reader()
+    resp.into_body()
+        .into_reader()
         .read_to_end(&mut bytes)
         .map_err(|e| anyhow::anyhow!("link read {url}: {e}"))?;
     use sha2::Digest;
@@ -1042,7 +1045,7 @@ pub async fn register_once(config: &EffectorConfig) -> Result<()> {
         // ADR-0010: offer the acc frame codec at this schema version; the reply's form settles it.
         acc_frames: effector_protocol::FRAME_ACC_VERSION,
     };
-    ws.send(Message::Text(serde_json::to_string(&register)?))
+    ws.send(Message::Text(serde_json::to_string(&register)?.into()))
         .await?;
     match ws.next().await {
         Some(Ok(msg)) => match decode_frame_message(&msg)? {

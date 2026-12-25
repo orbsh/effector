@@ -68,7 +68,7 @@ async fn fake_control_plane(listener: TcpListener, code: CodeRef) {
         other => panic!("expected Register, got {other:?}"),
     }
     sink.send(Message::Text(
-        serde_json::to_string(&Frame::Registered).unwrap(),
+        serde_json::to_string(&Frame::Registered).unwrap().into(),
     ))
     .await
     .unwrap();
@@ -88,7 +88,7 @@ async fn fake_control_plane(listener: TcpListener, code: CodeRef) {
         code: code.clone(),
     };
     sink.send(Message::Text(
-        serde_json::to_string(&Frame::Call(call)).unwrap(),
+        serde_json::to_string(&Frame::Call(call)).unwrap().into(),
     ))
     .await
     .unwrap();
@@ -205,7 +205,7 @@ async fn code_ref_fetch_verify_cache_and_mismatch_rejection() {
         let f: Frame = serde_json::from_str(msg.to_text().unwrap()).unwrap();
         assert!(matches!(f, Frame::Register { .. }));
         sink.send(Message::Text(
-            serde_json::to_string(&Frame::Registered).unwrap(),
+            serde_json::to_string(&Frame::Registered).unwrap().into(),
         ))
         .await
         .unwrap();
@@ -227,7 +227,7 @@ async fn code_ref_fetch_verify_cache_and_mismatch_rejection() {
             },
         };
         sink.send(Message::Text(
-            serde_json::to_string(&Frame::Call(call)).unwrap(),
+            serde_json::to_string(&Frame::Call(call)).unwrap().into(),
         ))
         .await
         .unwrap();
@@ -262,7 +262,7 @@ async fn code_ref_fetch_verify_cache_and_mismatch_rejection() {
             },
         };
         sink.send(Message::Text(
-            serde_json::to_string(&Frame::Call(call)).unwrap(),
+            serde_json::to_string(&Frame::Call(call)).unwrap().into(),
         ))
         .await
         .unwrap();
@@ -300,7 +300,7 @@ async fn code_ref_fetch_verify_cache_and_mismatch_rejection() {
             },
         };
         sink.send(Message::Text(
-            serde_json::to_string(&Frame::Call(call)).unwrap(),
+            serde_json::to_string(&Frame::Call(call)).unwrap().into(),
         ))
         .await
         .unwrap();
@@ -404,7 +404,7 @@ async fn a_leased_node_leaves_when_the_work_stops() {
         let (mut sink, mut stream) = ws.split();
         let _declaration = stream.next().await.unwrap().unwrap();
         sink.send(Message::Text(
-            serde_json::to_string(&Frame::Registered).unwrap(),
+            serde_json::to_string(&Frame::Registered).unwrap().into(),
         ))
         .await
         .unwrap();
