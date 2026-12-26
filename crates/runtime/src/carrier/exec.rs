@@ -707,10 +707,10 @@ impl InductionExecutor {
         Self::spawn_encoded(argv, host, Encoding::Json)
     }
 
-    /// Spawn with the declared frame codec (ADR-0037 §2). The CBOR shape is the
+    /// Spawn with the declared frame codec (ADR-0037 §2). The acc shape is the
     /// pipes channel only: the fifo adapter exists FOR nushell (nu has
-    /// no CBOR codec in its stdlib — the entrance criterion routes it to
-    /// JSON), so `nu` specs are asserted Json (a CBOR-declared nu booth
+    /// no acc codec in its stdlib — the entrance criterion routes it to
+    /// JSON), so `nu` specs are asserted Json (an acc-declared nu booth
     /// is a declaration error, not a silent downgrade).
     /// Where a booth's frames travel (ADR-0004 C1 — the transport seam).
     ///
@@ -1145,8 +1145,7 @@ impl Executor for InductionExecutor {
     /// state or generator its language offers — and the child's reply is
     /// envelope-validated here: a plain Start reply (no `done`) wraps to
     /// `{done: true, value: <reply>}` at the carrier; mid-stream rounds
-    /// must write the envelope. The seam op set is FROZEN (ADR-0037 —
-    /// this transitional JSON document retires with CBOR).
+    /// must write the envelope. The seam op set is FROZEN (ADR-0037).
     fn iterate(&mut self, op: StreamOp) -> Result<Value> {
         self.redial_if_expired()?;
         let (kind, event, args, stream_id, fresh) = decompose(&op);

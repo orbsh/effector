@@ -45,7 +45,7 @@ impl std::error::Error for PayloadError {}
 impl Payload {
     /// The value a JSON edge hands over: a guest's answer, a tool call's arguments.
     ///
-    /// A number that fits i64 becomes `Int` (the mapping the CBOR payload already produced on the
+    /// A number that fits i64 becomes `Int` (the mapping the acc payload already produced on the
     /// storage path), otherwise a u64 `Uint`, otherwise `Float`. Object order is the JSON library's,
     /// not the sender's; the acc path keeps the order it was given.
     pub fn from_json(value: &JsonValue) -> Self {

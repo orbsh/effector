@@ -7,7 +7,7 @@
 # runtime name lookup uses (the dispatch-table ruling 2026-09-29).
 # Host ctx calls ride literal-name defs (the author's own helpers; the
 # frame is TYPED — the discriminator `type`, ADR-0037 §2; JSON encoding
-# only: nu's stdlib has no CBOR codec, the entrance criterion).
+# only: nu's stdlib has no acc codec, the entrance criterion).
 #
 # Pitfalls measured on this shape (do not "simplify" them away):
 # - the reply fifo is a SECOND channel: two readers on one fifo race the

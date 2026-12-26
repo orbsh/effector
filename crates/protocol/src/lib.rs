@@ -478,8 +478,8 @@ pub use frame_acc::{
 /// A byte payload that stays bytes.
 ///
 /// Plain `Vec<u8>` under serde is a sequence of numbers: correct on both codecs, wasteful on one and
-/// unreadable on the other (a CBOR envelope would spend an integer per byte where a byte string costs
-/// one header). This writes through `serialize_bytes` — a byte string in CBOR, an array in JSON, which
+/// unreadable on the other (an acc envelope would spend an integer per byte where a byte cell costs
+/// one header). This writes through `serialize_bytes` — a byte cell in acc, an array in JSON, which
 /// is the only spelling JSON has — and accepts either form when reading, so a leg that changed codec
 /// mid-flight still lands.
 pub mod bytes_serde {

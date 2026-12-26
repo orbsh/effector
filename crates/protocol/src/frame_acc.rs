@@ -20,7 +20,7 @@ use crate::{
 };
 
 /// Frame schema identity (ADR-0010 §4, ADR-0011). Bump on any change to `Frame` or a reachable
-/// type. 2: the payload is an inline variant value instead of a CBOR bytes cell. 3: every value
+/// type. 2: the payload is an inline variant value instead of a bytes cell. 3: every value
 /// field (op args/instruction/job, tool/host outcome) is a `Payload` instead of `serde_json::Value`.
 /// 4: tag 1 of `ToolCall.encoding` means acc (the binary codec is acc now; induction ADR-0004).
 pub const FRAME_ACC_VERSION: u16 = 4;
