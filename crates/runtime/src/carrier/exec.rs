@@ -14,12 +14,12 @@
 //!
 //! Frame ENCODING is declared per booth (ADR-0037 §2, user ruling
 //! 2026-09-30 — dual-protocol, replacing the single-encoding plan):
-//! JSON-lines (the default, stdlib-reachable — nu rides it) or CBOR
-//! (one self-delimited document per frame; Rust guests via ciborium).
+//! JSON-lines (stdlib-reachable — nu rides it) or acc (one unframed acc
+//! variant value per frame; see induction ADR-0004).
 //! The carrier speaks the declared codec on both directions and the
 //! host frame vocabulary is typed under BOTH (orthogonal axes). The
 //! child learns the encoding through the `INDUCTION_ENCODING` env var
-//! ("json" | "cbor"; absent = json) — an env, not an appended argv:
+//! ("json" | "acc"; absent = json) — an env, not an appended argv:
 //! the fifo shape passes exactly [req rep] and a runtime-generated
 //! argument would break the author's `def main` arity.
 //! Several calls may be in flight on one child: every request carries an id,
@@ -291,7 +291,7 @@ impl Shared {
         }
     }
 
-    /// One frame onto the channel (JSON line or self-delimited CBOR document;
+    /// One frame onto the channel (JSON line or self-delimiting acc value;
     /// the fifo shape is JSON by construction — the nu adapter asserts it).
     fn write_frame(&self, frame: &Value, host_reply: bool) -> Result<()> {
         if let Some(why) = self.dead_reason() {
@@ -494,9 +494,10 @@ impl Shared {
 /// them, so any other order would deadlock a concurrent guest); anything else
 /// ends the channel for everybody.
 fn read_loop<R: std::io::BufRead>(shared: Arc<Shared>, mut reader: R) {
+    let mut acc_pending: Vec<u8> = Vec::new();
     loop {
-        // The frame's JSON half, plus the opaque bytes it carried if any. A byte string is the
-        // one CBOR value with no JSON counterpart, so it is LIFTED out of the tree instead of
+        // The frame's JSON half, plus the opaque bytes it carried if any. A byte cell is the
+        // one acc value with no JSON counterpart, so it is LIFTED out of the tree instead of
         // failing the decode (`serde_json::Value` would refuse it and the link would die on the
         // first booth that sent real bytes). A JSON line can carry none: that codec spells an
         // opaque payload as base64 text, which is data, not a lift.
@@ -529,23 +530,60 @@ fn read_loop<R: std::io::BufRead>(shared: Arc<Shared>, mut reader: R) {
                     }
                 }
             }
-            Encoding::Cbor => {
-                // Self-delimited CBOR reading: decode_one_value from a byte
-                // reader that blocks per byte. ciborium reports an incomplete
-                // value as EOF on the reader, so the read blocks until the
-                // document completes. The tree is read as `ciborium::Value`
-                // (bytes included) and then split: everything that has a JSON
-                // form becomes the frame, the byte payload is lifted beside it.
-                match ciborium::de::from_reader::<ciborium::Value, _>(&mut reader)
-                    .map_err(|e| format!("malformed cbor frame: {e}"))
-                    .and_then(induction_protocol::split_bytes)
-                {
-                    Ok(split) => split,
-                    Err(e) => {
-                        shared.fail(format!("induction carrier: {e}"));
-                        return;
+            Encoding::Acc => {
+                // One self-delimiting acc variant value off the pipe: grow `acc_pending` until a
+                // value decodes (`Error::Eof` means "needs more bytes"), then lift the byte cell
+                // beside the JSON-shaped frame the way the JSON arm carries none.
+                let split = loop {
+                    let decoded = {
+                        let mut r = acc::Reader::new(&acc_pending);
+                        match <acc::Value as acc::Decode>::decode(&mut r) {
+                            Ok(value) => Some(Ok((value, r.position()))),
+                            Err(acc::Error::Eof) => None,
+                            Err(e) => Some(Err(e)),
+                        }
+                    };
+                    match decoded {
+                        Some(Ok((value, used))) => {
+                            acc_pending.drain(..used);
+                            match induction_protocol::split_bytes(value) {
+                                Ok(split) => break split,
+                                Err(e) => {
+                                    shared.fail(format!("induction carrier: {e}"));
+                                    return;
+                                }
+                            }
+                        }
+                        Some(Err(e)) => {
+                            shared.fail(format!("malformed acc frame: {e}"));
+                            return;
+                        }
+                        None => {
+                            let mut chunk = [0u8; 8192];
+                            match reader.read(&mut chunk) {
+                                Ok(0) => {
+                                    shared.fail(
+                                        "induction carrier: child closed stdout (exited or crashed)"
+                                            .to_string(),
+                                    );
+                                    return;
+                                }
+                                Ok(n) => {
+                                    let Some(taken) = chunk.get(..n) else {
+                                        shared.fail("induction carrier: read chunk".to_string());
+                                        return;
+                                    };
+                                    acc_pending.extend_from_slice(taken);
+                                }
+                                Err(e) => {
+                                    shared.fail(format!("induction carrier: read: {e}"));
+                                    return;
+                                }
+                            }
+                        }
                     }
-                }
+                };
+                split
             }
         };
         // A frame arrived, so the peer is alive and the lease starts over. Renewing on the
@@ -600,7 +638,7 @@ fn read_loop<R: std::io::BufRead>(shared: Arc<Shared>, mut reader: R) {
             // on the runtime, it parks only until the sync fn returns).
             let frame = match induction_host::parse_guest_value(&msg) {
                 // The lift rides the frame: `route_frame` hands the bytes to a host that
-                // takes them, and to one that does not via the `$cbor` fallback.
+                // takes them, and to one that does not via the `$acc` fallback.
                 Some(induction_protocol::GuestFrame::Host(f)) => f.with_bytes(bytes),
                 Some(induction_protocol::GuestFrame::Result(_)) | None => {
                     let reply = Reply::error(format!(
@@ -815,7 +853,7 @@ impl InductionExecutor {
             })?;
             anyhow::ensure!(
                 encoding == Encoding::Json,
-                "induction/nu adapter: nushell speaks JSON-lines only (no CBOR codec in its stdlib) — declare encoding json"
+                "induction/nu adapter: nushell speaks JSON-lines only (no acc codec in its stdlib) — declare encoding json"
             );
             return Self::spawn_fifo(Path::new(author), host);
         }
@@ -1303,8 +1341,13 @@ impl ExecOneShot {
                     .write_all(request.to_string().as_bytes())
                     .map_err(|e| anyhow!("exec carrier: write request: {e}"))?;
             }
-            Encoding::Cbor => ciborium::ser::into_writer(&request, &mut stdin)
-                .map_err(|e| anyhow!("exec carrier: write cbor request: {e}"))?,
+            Encoding::Acc => {
+                let bytes = induction_protocol::encode_acc_value(&request)
+                    .map_err(|e| anyhow!("exec carrier: encode acc request: {e}"))?;
+                stdin
+                    .write_all(&bytes)
+                    .map_err(|e| anyhow!("exec carrier: write acc request: {e}"))?;
+            }
         }
         stdin.flush()?;
         // Close the writer NOW — the child sees EOF and runs (the
@@ -1344,15 +1387,23 @@ impl ExecOneShot {
                 serde_json::from_str(trimmed)
                     .map_err(|e| anyhow!("exec carrier: stdout is not one JSON document: {e}"))
             }
-            Encoding::Cbor => {
+            Encoding::Acc => {
                 if out.is_empty() {
                     anyhow::bail!(
                         "exec carrier: empty stdout (exit {:?}) — a one-shot script must write its result document",
                         status.code()
                     );
                 }
-                ciborium::de::from_reader(out.as_slice())
-                    .map_err(|e| anyhow!("exec carrier: stdout is not one CBOR document: {e}"))
+                let (mut value, bytes) = induction_protocol::decode_acc_value(out.as_slice())
+                    .map_err(|e| anyhow!("exec carrier: stdout is not one acc document: {e}"))?;
+                if let Some(bytes) = bytes {
+                    if !bytes.embed(&mut value) {
+                        anyhow::bail!(
+                            "exec carrier: stdout carries bytes outside a resolvable field"
+                        );
+                    }
+                }
+                Ok(value)
             }
         }
     }
@@ -1433,7 +1484,7 @@ impl Executor for OneShotExecutor {
 /// (`futures_util::executor::block_on` would do, but its `executor` module
 /// is not a stable API surface; this is the same five lines.)
 fn block_serve<R>(fut: impl std::future::Future<Output = R>) -> R {
-    let mut fut = Box::pin(fut);
+    let mut fut = std::pin::pin!(fut);
     let waker = std::task::Waker::noop();
     let mut cx = std::task::Context::from_waker(waker);
     loop {
@@ -1510,9 +1561,9 @@ impl induction_host::HostOps for BridgeOps<'_> {
             .map_err(|e| e.to_string())
     }
 
-    /// The bytes crossed the pipe as a CBOR byte string and are still bytes here: a host that
+    /// The bytes crossed the pipe as a acc byte cell and are still bytes here: a host that
     /// takes them (a realm whose storage carries native bytes) gets them untouched. A host that
-    /// does not gets the `$cbor` fallback — its `emit` fn, with the base64 spelling put back
+    /// does not gets the `$acc` fallback — its `emit` fn, with the base64 spelling put back
     /// where the bytes were, which is byte-for-byte the frame it handled before this arm
     /// existed. Losing the compactness of one hop is a cost; a host that cannot hold bytes must
     /// still get its frame.
@@ -1675,7 +1726,7 @@ fn table_fn<'a>(
 /// Fork/exec argv[0] with piped stdio; stderr is
 /// inherited (the child's diagnostics reach the effector's log, never the
 /// result channel). The declared frame codec crosses as the
-/// `INDUCTION_ENCODING` env ("json" | "cbor") — the child-side protocol
+/// `INDUCTION_ENCODING` env ("json" | "acc") — the child-side protocol
 /// library branches on it (an env, not an appended argv: the fifo shape passes
 /// exactly [req rep] and a generated argument would break `def main`). The
 /// name is the protocol's own constant, not a literal kept here.
@@ -1686,8 +1737,12 @@ fn encode_into(w: &mut dyn std::io::Write, encoding: Encoding, frame: &Value) ->
     match encoding {
         Encoding::Json => writeln!(w, "{frame}")
             .map_err(|e| anyhow!("induction carrier: write frame: {e}"))?,
-        Encoding::Cbor => ciborium::ser::into_writer(frame, &mut *w)
-            .map_err(|e| anyhow!("induction carrier: write cbor frame: {e}"))?,
+        Encoding::Acc => {
+            let bytes = induction_protocol::encode_acc_value(frame)
+                .map_err(|e| anyhow!("induction carrier: encode acc frame: {e}"))?;
+            w.write_all(&bytes)
+                .map_err(|e| anyhow!("induction carrier: write acc frame: {e}"))?;
+        }
     }
     w.flush()?;
     Ok(())
@@ -1710,7 +1765,7 @@ fn spawn_child(
         induction_protocol::ENCODING_ENV,
         match encoding {
             Encoding::Json => "json",
-            Encoding::Cbor => "cbor",
+            Encoding::Acc => "acc",
         },
     );
     let mut child = cmd

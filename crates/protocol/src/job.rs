@@ -71,8 +71,8 @@ pub struct Job {
 pub struct Attachment {
     /// The filler's own name for it (`boothset`, say). Meaningless here, deliberate there.
     pub name: String,
-    /// Media type of `bytes` (`application/cbor`, `application/json`). Bytes, not text: a CBOR
-    /// envelope carries them as a byte string, so an attachment never pays base64.
+    /// Media type of `bytes` (`application/acc`, `application/json`). Bytes, not text: an acc
+    /// envelope carries them as a byte cell, so an attachment never pays base64.
     pub media: String,
     /// The payload, uninterpreted.
     #[serde(with = "crate::bytes_serde")]
@@ -307,7 +307,7 @@ mod tests {
             placement: Placement::Any,
             attachments: vec![Attachment {
                 name: "boothset".to_string(),
-                media: "application/cbor".to_string(),
+                media: "application/acc".to_string(),
                 // Not valid UTF-8 on purpose: a definition is bytes, and a codec that assumed
                 // text would corrupt it rather than fail.
                 bytes: vec![0xa1, 0x00, 0xff, 0x02],
@@ -325,31 +325,22 @@ mod tests {
             "the payload is bytes in and bytes out, under JSON too"
         );
 
-        let mut encoded = Vec::new();
-        ciborium::ser::into_writer(&job, &mut encoded).expect("cbor");
-        let back: Job = ciborium::de::from_reader(encoded.as_slice()).expect("cbor back");
-        assert_eq!(back.attachments, job.attachments, "CBOR carries it too");
+        let encoded = acc::encode_frame(&job).expect("acc");
+        assert!(
+            encoded
+                .windows(4)
+                .any(|w| w == [0xa1, 0x00, 0xff, 0x02]),
+            "four attachment bytes cost four bytes on an acc envelope, not four integers"
+        );
+        let back: Job = acc::decode_frame(&encoded).expect("acc back");
+        assert_eq!(back.attachments, job.attachments, "acc carries it too");
     }
 
     #[test]
-    fn a_byte_payload_is_a_byte_string_in_cbor_and_an_array_in_json() {
-        // The two codecs' realities: CBOR has a byte string, JSON does not. `bytes_serde` writes
-        // `serialize_bytes` and accepts either form on the way back, which is why a leg that changed
-        // codec mid-flight still lands.
+    fn a_byte_payload_is_an_array_in_json() {
+        // JSON has one spelling for bytes: a number array. (The acc frame carries the same bytes
+        // as a native byte cell — `an_attachment_survives_both_codecs_unchanged`.)
         let payload = vec![0xde, 0xad, 0xbe, 0xef];
-
-        let mut encoded = Vec::new();
-        ciborium::ser::into_writer(&Payload(payload.clone()), &mut encoded).expect("cbor");
-        let value: ciborium::value::Value =
-            ciborium::de::from_reader(encoded.as_slice()).expect("cbor value");
-        // A newtype is transparent on the wire, so the encoded value IS the payload: a byte
-        // string, one header plus four bytes.
-        assert_eq!(
-            value,
-            ciborium::value::Value::Bytes(payload.clone()),
-            "four bytes must cost four bytes, not four integers"
-        );
-
         let text = serde_json::to_string(&Payload(payload.clone())).expect("json");
         assert!(
             text.contains("222,173,190,239"),
@@ -387,7 +378,7 @@ mod tests {
         assert!(back.attachments.is_empty());
     }
 
-    /// A newtype so `bytes_serde` can be exercised on its own.
+    /// A newtype so the JSON spelling of `bytes_serde` can be exercised on its own.
     #[derive(Debug, Serialize, Deserialize)]
     struct Payload(#[serde(with = "crate::bytes_serde")] Vec<u8>);
 }

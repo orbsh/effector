@@ -20,11 +20,7 @@ acc = { git = "https://github.com/orbsh/acc", branch = "main" }
 acc_derive = { git = "https://github.com/orbsh/acc", branch = "main" }
 
 [dev-dependencies]
-# ADR-0011: the payload is an acc value; ciborium is only a test dependency now (job.rs cross-codec
-# checks). The contract test asserts the node's declaration defaults; the protocol itself names no
-# config type (the ordering claim is that frames do not depend on config).
 effector-config = { path = "../config" }
-ciborium = "0.2"
 
 [lints]
 workspace = true

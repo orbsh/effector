@@ -645,36 +645,36 @@ fn nu_induction_eviction_reaps_the_child_and_clears_the_dir() {
 
 // ------------------------------------------------- ADR-0037 §2 locks --
 
-/// The declared CBOR codec crosses the induction pipes channel: the parent
-/// writes self-delimited CBOR documents, the child decodes them and
+/// The declared acc codec crosses the induction pipes channel: the parent
+/// writes self-delimiting acc values, the child decodes them and
 /// answers the same way — the echo round trip works with NO line
 /// protocol in between (the frame shape is unchanged; only the codec
 /// differs).
 #[test]
-fn induction_cbor_round_trip() {
+fn induction_acc_round_trip() {
     use induction_protocol::Encoding;
     let s = executors();
     let argv = induction_bin();
     let out = s
         .with_executor_encoded(
-            "box/cbor1",
+            "box/acc1",
             "induction",
             &argv,
             None,
-            Encoding::Cbor,
+            Encoding::Acc,
             |sess| sess.call("echo", &json!({"x": 1})),
         )
         .unwrap();
-    assert_eq!(out, json!({"echoed": {"x": 1}}), "CBOR frames round trip");
+    assert_eq!(out, json!({"echoed": {"x": 1}}), "acc frames round trip");
 
     // Residency holds across calls on the same codec (one child).
     let out2 = s
         .with_executor_encoded(
-            "box/cbor1",
+            "box/acc1",
             "induction",
             &argv,
             None,
-            Encoding::Cbor,
+            Encoding::Acc,
             |sess| {
                 sess.iterate(StreamOp::Start {
                     stream_id: "cs1".into(),
@@ -687,11 +687,11 @@ fn induction_cbor_round_trip() {
     assert_eq!(out2["item"], "i0", "the second call rides the same child");
 }
 
-/// The CBOR ctx seam: the child sends a TYPED host frame (CBOR), the
+/// The acc ctx seam: the child sends a TYPED host frame (acc), the
 /// parent decodes it into the typed enum, runs the bridge fn, answers
-/// with a CBOR host_reply — the whole duplex on the binary codec.
+/// with an acc host_reply — the whole duplex on the binary codec.
 #[test]
-fn induction_cbor_host_call_crosses_the_seam() {
+fn induction_acc_host_call_crosses_the_seam() {
     use induction_protocol::Encoding;
     let seen: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
     let bridge = {
@@ -710,13 +710,13 @@ fn induction_cbor_host_call_crosses_the_seam() {
     let argv = induction_bin();
     let out = s
         .with_executor_encoded(
-            "box/cbor2",
+            "box/acc2",
             "induction",
             &argv,
             Some(&bridge),
-            Encoding::Cbor,
+            Encoding::Acc,
             // canonical booth payload (see the nu seam test's note): the
-            // shared dispatcher decodes the nested shape on the CBOR leg too
+            // shared dispatcher decodes the nested shape on the acc leg too
             |sess| {
                 sess.call(
                     "ctx_round_trip",
@@ -728,17 +728,17 @@ fn induction_cbor_host_call_crosses_the_seam() {
     assert_eq!(seen.lock().unwrap().len(), 1, "the host fn ran once");
     assert_eq!(
         out["from"], "host",
-        "the CBOR answer reached the child: {out}"
+        "the acc answer reached the child: {out}"
     );
 }
 
-/// THE BYTE PAYLOAD, END TO END (ADR-0050): a CBOR booth writes `data` as a real CBOR byte
-/// string — the one value `serde_json::Value` cannot hold. The carrier used to fail the whole
-/// decode on that (the link died at `carrier/exec.rs`'s CBOR arm), which is why a booth had to
-/// spell its content as `{"$cbor": "<base64>"}`. Now the bytes are LIFTED and handed to a
+/// THE BYTE PAYLOAD, END TO END (ADR-0050): an acc booth writes `data` as a real acc byte
+/// cell — the one value `serde_json::Value` cannot hold. The carrier used to fail the whole
+/// decode on that (the link died at `carrier/exec.rs`'s binary arm), which is why a booth had to
+/// spell its content as `{"$acc": "<base64>"}`. Now the bytes are LIFTED and handed to a
 /// host that takes them, unchanged: no base64 anywhere on the path.
 #[test]
-fn induction_cbor_byte_payload_reaches_a_bytes_host_unchanged() {
+fn induction_acc_byte_payload_reaches_a_bytes_host_unchanged() {
     use induction_protocol::{Encoding, FrameBytes};
     let payload: Vec<u8> = (0u16..64).map(|i| (i * 5 % 251) as u8).collect();
     let seen: Arc<Mutex<Vec<(String, Value, FrameBytes)>>> = Arc::new(Mutex::new(Vec::new()));
@@ -760,11 +760,11 @@ fn induction_cbor_byte_payload_reaches_a_bytes_host_unchanged() {
     let argv = induction_bin();
     let out = s
         .with_executor_encoded(
-            "box/cbor-bytes",
+            "box/acc-bytes",
             "induction",
             &argv,
             Some(&bridge),
-            Encoding::Cbor,
+            Encoding::Acc,
             |sess| sess.call("bytes_emit", &json!({ "bytes": payload })),
         )
         .unwrap();
@@ -799,7 +799,7 @@ fn induction_cbor_byte_payload_reaches_a_bytes_host_unchanged() {
 }
 
 /// THE FALLBACK, AND THE REGRESSION THAT MATTERS: a host with no byte seam is served by the
-/// `$cbor` mapping — and the frame it sees on a CBOR link is IDENTICAL to the frame the same
+/// `$acc` mapping — and the frame it sees on an acc link is IDENTICAL to the frame the same
 /// booth sends on a JSON link. Bytes cost one hop's compactness for such a host; they never
 /// change its frame.
 #[test]
@@ -823,7 +823,7 @@ fn a_host_without_the_byte_seam_sees_todays_frame_on_both_codecs() {
     let argv = induction_bin();
     for (slot, encoding) in [
         ("box/bytes-json", Encoding::Json),
-        ("box/bytes-cbor", Encoding::Cbor),
+        ("box/bytes-acc", Encoding::Acc),
     ] {
         s.with_executor_encoded(slot, "induction", &argv, Some(&bridge), encoding, |sess| {
             sess.call("bytes_emit", &json!({ "bytes": payload }))
@@ -835,7 +835,7 @@ fn a_host_without_the_byte_seam_sees_todays_frame_on_both_codecs() {
     assert_eq!(frames.len(), 2, "one emit per link: {frames:?}");
     assert_eq!(
         frames[1], frames[0],
-        "the CBOR link's frame is the JSON link's frame, field for field"
+        "the acc link's frame is the JSON link's frame, field for field"
     );
     // …and that shared frame is today's spelling: the payload under the reserved key.
     assert_eq!(
@@ -889,41 +889,41 @@ fn induction_untyped_host_frame_fails_at_decode() {
 }
 
 /// exec (the bare cgi shape) rides the SAME declared codec (ADR-0037
-/// §2): one CBOR document in (stdin closed), one CBOR document out —
+/// §2): one acc value in (stdin closed), one acc value out —
 /// protocol-free shape, binary codec.
 #[test]
-fn exec_cbor_round_trip() {
+fn exec_acc_round_trip() {
     use induction_protocol::Encoding;
     let s = executors();
     let argv = one_shot_bin();
     let out = s
         .with_executor_encoded(
-            "box/exec-cbor",
+            "box/exec-acc",
             "exec",
             &argv,
             None,
-            Encoding::Cbor,
+            Encoding::Acc,
             |sess| sess.call("echo", &json!({"n": 1})),
         )
         .unwrap();
-    assert_eq!(out, json!({"echoed": {"n": 1}}), "one-shot CBOR round trip");
+    assert_eq!(out, json!({"echoed": {"n": 1}}), "one-shot acc round trip");
 }
 
-/// A CBOR declaration against the nushell fifo shape is a DECLARATION
-/// ERROR, not a silent downgrade (nu has no CBOR codec — the entrance
+/// An acc declaration against the nushell fifo shape is a DECLARATION
+/// ERROR, not a silent downgrade (nu has no acc codec — the entrance
 /// criterion routes it to JSON; the spec must say so).
 #[test]
-fn nu_cbor_declaration_is_an_error() {
+fn nu_acc_declaration_is_an_error() {
     use induction_protocol::Encoding;
     let s = executors();
     let spec = nu_induction_spec();
     let err = s
         .with_executor_encoded(
-            "box/nu-cbor-bad",
+            "box/nu-acc-bad",
             "induction",
             &spec,
             None,
-            Encoding::Cbor,
+            Encoding::Acc,
             |sess| sess.call("echo", &json!({})),
         )
         .unwrap_err()

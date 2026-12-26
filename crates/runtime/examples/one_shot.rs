@@ -1,10 +1,10 @@
 //! ADR-0035 `exec` fixture — the bare cgi shape: NO protocol. Read the
-//! whole stdin as one JSON request (`{"handler":..., "args":...}`),
-//! dispatch, print one JSON result, exit. Nothing survives the call —
+//! whole stdin as one request value (`{"handler":..., "args":...}`),
+//! dispatch, print one result value, exit. Nothing survives the call —
 //! that is the definition, not a limitation (the php-fpm lineage; the
 //! SKILL shape; the bare cgi form any language runs without a loop).
 //! The codec follows `INDUCTION_ENCODING` (ADR-0037 §2 dual-protocol): json
-//! (default) or cbor — one document in, one document out either way;
+//! (default) or acc — one value in, one value out either way;
 //! the request SHAPE is protocol-free under both.
 #![allow(
     clippy::unwrap_used,
@@ -40,11 +40,21 @@ fn main() {
     }
     let encoding = induction_protocol::Encoding::from_env();
     let result = match encoding {
-        induction_protocol::Encoding::Cbor => {
-            match ciborium::de::from_reader::<Value, _>(input.as_slice()) {
-                Ok(req) => dispatch(&req),
+        induction_protocol::Encoding::Acc => {
+            match induction_protocol::decode_acc_value(input.as_slice()) {
+                Ok((mut req, bytes)) => {
+                    if let Some(bytes) = bytes {
+                        if !bytes.embed(&mut req) {
+                            serde_json::json!({ "error": "one-shot: acc bytes outside a resolvable field" })
+                        } else {
+                            dispatch(&req)
+                        }
+                    } else {
+                        dispatch(&req)
+                    }
+                }
                 Err(_) => {
-                    serde_json::json!({ "error": "one-shot: stdin is not one CBOR document" })
+                    serde_json::json!({ "error": "one-shot: stdin is not one acc document" })
                 }
             }
         }
@@ -60,9 +70,12 @@ fn main() {
         }
     };
     match encoding {
-        induction_protocol::Encoding::Cbor => {
+        induction_protocol::Encoding::Acc => {
+            use std::io::Write;
+            let bytes = induction_protocol::encode_acc_value(&result).expect("acc encode");
             let mut out = std::io::stdout();
-            ciborium::ser::into_writer(&result, &mut out).expect("cbor encode");
+            out.write_all(&bytes).expect("acc write");
+            out.flush().ok();
         }
         induction_protocol::Encoding::Json => println!("{result}"),
     }

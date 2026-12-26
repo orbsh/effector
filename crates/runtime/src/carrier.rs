@@ -19,7 +19,7 @@ pub type HostFn = std::sync::Arc<dyn Fn(Value) -> anyhow::Result<Value> + Send +
 /// Three arguments, because the bytes are not a `Value`: the event, the emit payload's JSON
 /// half (with `null` where the bytes sat), and the payload itself. A host that registers this
 /// moves the bytes without ever spelling them as text; a host that does not is served by the
-/// `$cbor` fallback and sees the frame it has always seen.
+/// `$acc` fallback and sees the frame it has always seen.
 pub type HostFnBytes = std::sync::Arc<
     dyn Fn(&str, &Value, &induction_protocol::FrameBytes) -> anyhow::Result<Value> + Send + Sync,
 >;
@@ -160,9 +160,9 @@ pub struct HostBridge {
     pub functions: std::collections::BTreeMap<String, HostFn>,
     /// Storage injection (python carrier only; `None` = no collections).
     pub storage: Option<std::sync::Arc<StorageSlot>>,
-    /// `ctx.emit` when the payload arrived as opaque bytes (a CBOR byte string). `None` — the
+    /// `ctx.emit` when the payload arrived as opaque bytes (a acc byte string). `None` — the
     /// default, and what every host binary predating the field has — means "this host reads
-    /// the JSON spelling", and the carrier takes the `$cbor` fallback: base64 in, base64 out,
+    /// the JSON spelling", and the carrier takes the `$acc` fallback: base64 in, base64 out,
     /// the exact frame it always handled. A host that can hold bytes registers its fn here and
     /// the payload crosses the seam unchanged, with no text in between.
     pub emit_bytes: Option<HostFnBytes>,
@@ -222,8 +222,8 @@ pub fn introspect(language: &str, source: &str, venue: Option<&Value>) -> anyhow
 }
 
 /// The declared-encoding form (ADR-0037 §2): the process carriers spawn
-/// their throwaway executor in the DECLARED codec — a CBOR-declared induction
-/// booth's `interface_schema` frame round trip must ride CBOR too, or
+/// their throwaway executor in the DECLARED codec — a acc-declared induction
+/// booth's `interface_schema` frame round trip must ride acc too, or
 /// the child would not parse the request.
 ///
 /// `venue` is the host's opaque deployment fact for this booth (ADR-0061 §3): a

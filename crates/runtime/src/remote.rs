@@ -774,7 +774,7 @@ fn build_host_bridge(
     }
     // `ctx.emit` for a payload that arrived as OPAQUE BYTES: the twin of the `emit` entry above.
     // A carrier that can hand the bytes over unchanged uses this; a carrier that cannot takes the
-    // `$cbor` fallback and the plane sees the base64 frame it always saw. ADR-0009 — bytes cross
+    // `$acc` fallback and the plane sees the base64 frame it always saw. ADR-0009 — bytes cross
     // as bytes, and the spelling happens only at an edge that asks for it.
     {
         let tx = tx.clone();

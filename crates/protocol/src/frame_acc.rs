@@ -22,7 +22,8 @@ use crate::{
 /// Frame schema identity (ADR-0010 §4, ADR-0011). Bump on any change to `Frame` or a reachable
 /// type. 2: the payload is an inline variant value instead of a CBOR bytes cell. 3: every value
 /// field (op args/instruction/job, tool/host outcome) is a `Payload` instead of `serde_json::Value`.
-pub const FRAME_ACC_VERSION: u16 = 3;
+/// 4: tag 1 of `ToolCall.encoding` means acc (the binary codec is acc now; induction ADR-0004).
+pub const FRAME_ACC_VERSION: u16 = 4;
 
 /// Why a frame could not be encoded or decoded as acc.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -297,11 +298,11 @@ impl Decode for Attachment {
 // ToolCall: manual because `encoding` is induction-protocol's enum (foreign trait/type pair)
 // ---------------------------------------------------------------------------------------------
 
-/// Wire tag for the pipe codec declaration: 0 = json, 1 = cbor.
+/// Wire tag for the pipe codec declaration: 0 = json, 1 = acc.
 fn encode_encoding(encoding: Encoding, w: &mut Writer) -> Result<(), Error> {
     w.put_u8(match encoding {
         Encoding::Json => 0,
-        Encoding::Cbor => 1,
+        Encoding::Acc => 1,
     });
     Ok(())
 }
@@ -309,7 +310,7 @@ fn encode_encoding(encoding: Encoding, w: &mut Writer) -> Result<(), Error> {
 fn decode_encoding(r: &mut Reader<'_>) -> Result<Encoding, Error> {
     match r.get_u8()? {
         0 => Ok(Encoding::Json),
-        1 => Ok(Encoding::Cbor),
+        1 => Ok(Encoding::Acc),
         tag => Err(Error::Tag(tag, "Encoding")),
     }
 }
@@ -447,7 +448,7 @@ mod tests {
             executor: "booth/a".into(),
             entry: "execute".into(),
             language: "induction".into(),
-            encoding: Encoding::Cbor,
+            encoding: Encoding::Acc,
             args: Payload::from_json(&serde_json::json!({"x": 1, "flag": true})),
             code: CodeRef {
                 url: "http://box.d/abc".into(),
@@ -645,7 +646,7 @@ mod tests {
             },
             attachments: vec![Attachment {
                 name: "boothset".into(),
-                media: "application/cbor".into(),
+                media: "application/acc".into(),
                 bytes: vec![1, 2, 3, 255],
             }],
         };

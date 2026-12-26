@@ -10,18 +10,18 @@
 //! generator-mode semantics without a generator language).
 //!
 //! Frame ENCODING is declared by the parent through `INDUCTION_ENCODING`
-//! ("json" | "cbor"; absent = json) — the ADR-0037 §2 dual-protocol
+//! ("json" | "acc"; absent = json) — the ADR-0037 §2 dual-protocol
 //! ruling, read through the protocol crate's own enum so the name and the
 //! spellings have one home. Both codecs carry the same Value-shaped frames;
-//! JSON frames are text lines, CBOR frames are self-delimited documents. The
-//! host frame is TYPED under both (`{"host":{"type":…}}`) — the free op-name
-//! string is retired; a bad discriminator fails at the parent's decode.
+//! JSON frames are text lines, acc frames are self-delimiting variant values.
+//! The host frame is TYPED under both (`{"host":{"type":…}}`) — the free
+//! op-name string is retired; a bad discriminator fails at the parent's decode.
 //!
 //! The introspection reply (the child's `interface_schema` answer) IS the
 //! assembled registry — receives + the reserved `hooks` array (ADR-0043
 //! §3): no runtime on/receives arms exist; registration is load-time.
 //!
-//! No aura dependencies: serde_json + ciborium. The protocol is the ABI.
+//! No aura dependencies: serde_json + acc. The protocol is the ABI.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -41,7 +41,7 @@ struct Guard {
 
 fn main() {
     match induction_protocol::Encoding::from_env() {
-        induction_protocol::Encoding::Cbor => run_cbor(),
+        induction_protocol::Encoding::Acc => run_acc(),
         induction_protocol::Encoding::Json => run_json(),
     }
 }
@@ -94,8 +94,8 @@ fn run_json() {
         };
         let job = job_from(&req);
         // The byte-payload arm on a JSON link: same payload, the codec's own spelling — the
-        // `$cbor` mapping, because JSON text cannot hold binary. The frame a booth builds is
-        // therefore the one it always built; only the CBOR link writes the byte string.
+        // `$acc` mapping, because JSON text cannot hold binary. The frame a booth builds is
+        // therefore the one it always built; only the acc link writes the byte cell.
         if job.event == "bytes_emit" {
             let payload: Vec<u8> = job
                 .args
@@ -116,7 +116,7 @@ fn run_json() {
                         "data": {
                             "name": "ui:bytes",
                             "island": "island-one",
-                            "data": induction_protocol::cbor_payload(&payload),
+                            "data": induction_protocol::acc_payload(&payload),
                         },
                     },
                 },
@@ -158,23 +158,70 @@ fn run_json() {
     }
 }
 
-/// The CBOR shape: decode one self-delimited document per read from the
-/// blocking byte stream; host replies ride the same stream (decoded in
-/// order — the parent answers on stdin between request rounds).
-fn run_cbor() {
+/// The acc shape: one self-delimiting variant value per frame off the
+/// blocking stdin; host replies ride the same stream (decoded in order —
+/// the parent answers on stdin between request rounds).
+struct AccStream<R: std::io::BufRead> {
+    reader: R,
+    pending: Vec<u8>,
+}
+
+impl<R: std::io::BufRead> AccStream<R> {
+    fn next(&mut self) -> Option<Value> {
+        loop {
+            let decoded = {
+                let mut r = acc::Reader::new(&self.pending);
+                match <acc::Value as acc::Decode>::decode(&mut r) {
+                    Ok(value) => Some(Ok((value, r.position()))),
+                    Err(acc::Error::Eof) => None,
+                    Err(e) => Some(Err(e)),
+                }
+            };
+            match decoded {
+                Some(Ok((value, used))) => {
+                    self.pending.drain(..used);
+                    let (mut frame, bytes) = induction_protocol::split_bytes(value).ok()?;
+                    if let Some(bytes) = bytes {
+                        if !bytes.embed(&mut frame) {
+                            return None;
+                        }
+                    }
+                    return Some(frame);
+                }
+                Some(Err(e)) => {
+                    eprintln!("induction-loop: malformed acc frame: {e}");
+                    return None;
+                }
+                None => {
+                    let mut chunk = [0u8; 8192];
+                    match self.reader.read(&mut chunk) {
+                        Ok(0) | Err(_) => return None,
+                        Ok(n) => self.pending.extend_from_slice(chunk.get(..n)?),
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn run_acc() {
     let stdin = std::io::stdin();
-    let mut reader = stdin.lock();
+    let mut stream = AccStream {
+        reader: stdin.lock(),
+        pending: Vec::new(),
+    };
     let mut streams: HashMap<String, Guard> = HashMap::new();
-    // ciborium reads EXACTLY the declared bytes per value (no
-    // over-read), so sequential from_reader calls on the persistent
-    // blocking reader land document-by-document; a decode error (the
-    // parent closed stdin = EOF) ends the link.
-    while let Ok(req) = ciborium::de::from_reader(&mut reader) {
+    let emit = |v: &Value| {
+        use std::io::Write;
+        let bytes = induction_protocol::encode_acc_value(v).expect("acc encode");
+        let mut out = std::io::stdout();
+        out.write_all(&bytes).expect("acc write");
+        out.flush().unwrap();
+    };
+    while let Some(req) = stream.next() {
         let job = job_from(&req);
-        // THE BYTE PAYLOAD ARM (ADR-0050): a frame whose `data` is a REAL CBOR byte string.
-        // `host(…)` takes a `Value`, which cannot hold bytes — that is the whole reason this
-        // arm builds the document itself, exactly as a Rust booth with encoded content does.
-        // `emit` is fire-and-forget, so nothing is read back.
+        // THE BYTE PAYLOAD ARM (ADR-0050): the frame carries `$acc` and the acc
+        // writer turns it into a REAL acc byte cell at `data`.
         if job.event == "bytes_emit" {
             let payload: Vec<u8> = job
                 .args
@@ -187,41 +234,35 @@ fn run_cbor() {
                         .collect()
                 })
                 .unwrap_or_default();
-            let mut out = std::io::stdout();
-            ciborium::ser::into_writer(&byte_emit_frame(&payload), &mut out).expect("cbor encode");
-            out.flush().unwrap();
-            let mut out = std::io::stdout();
-            ciborium::ser::into_writer(
-                &serde_json::json!({"id": job.id, "result": {"emitted": payload.len()}}),
-                &mut out,
-            )
-            .expect("cbor encode");
-            out.flush().unwrap();
+            emit(&serde_json::json!({
+                "host": {
+                    "type": "emit",
+                    "args": {
+                        "event": "ui:bytes",
+                        "data": {
+                            "name": "ui:bytes",
+                            "island": "island-one",
+                            "data": induction_protocol::acc_payload(&payload),
+                        },
+                    },
+                },
+            }));
+            emit(&serde_json::json!({"id": job.id, "result": {"emitted": payload.len()}}));
             continue;
         }
         let mut host = |frame: Value| -> Value {
-            let mut out = std::io::stdout();
-            ciborium::ser::into_writer(&frame, &mut out).expect("cbor encode");
-            out.flush().unwrap();
-            match ciborium::de::from_reader(&mut reader) {
-                Ok(v) => {
-                    let v: Value = v;
-                    v.get("host_reply")
-                        .and_then(|hr| hr.get("ok"))
-                        .cloned()
-                        .unwrap_or(Value::Null)
-                }
-                Err(_) => Value::String("no host_reply".into()),
+            emit(&frame);
+            match stream.next() {
+                Some(v) => v
+                    .get("host_reply")
+                    .and_then(|hr| hr.get("ok"))
+                    .cloned()
+                    .unwrap_or(Value::Null),
+                None => Value::String("no host_reply".into()),
             }
         };
         let result = dispatch(&job, &mut streams, &mut host);
-        let mut out = std::io::stdout();
-        ciborium::ser::into_writer(
-            &serde_json::json!({"id": job.id, "result": result}),
-            &mut out,
-        )
-        .expect("cbor encode");
-        out.flush().unwrap();
+        emit(&serde_json::json!({"id": job.id, "result": result}));
     }
 }
 
@@ -362,34 +403,6 @@ fn dispatch(
         }
         _ => serde_json::json!({"error": "no such handler"}),
     }
-}
-
-/// One `emit` frame whose payload is a CBOR BYTE STRING: the envelope's head stays JSON
-/// (`name`/`island` are what the venue routes on), only `data` is binary — the shape
-/// gravity's `carried(…, Cbor)` produces, built here without passing through a `Value`.
-fn byte_emit_frame(payload: &[u8]) -> ciborium::Value {
-    use ciborium::Value as Cbor;
-    let text = |s: &str| Cbor::Text(s.to_string());
-    Cbor::Map(vec![(
-        text("host"),
-        Cbor::Map(vec![
-            (text("type"), text("emit")),
-            (
-                text("args"),
-                Cbor::Map(vec![
-                    (text("event"), text("ui:bytes")),
-                    (
-                        text("data"),
-                        Cbor::Map(vec![
-                            (text("name"), text("ui:bytes")),
-                            (text("island"), text("island-one")),
-                            (text("data"), Cbor::Bytes(payload.to_vec())),
-                        ]),
-                    ),
-                ]),
-            ),
-        ]),
-    )])
 }
 
 fn emit_json(v: &Value) {

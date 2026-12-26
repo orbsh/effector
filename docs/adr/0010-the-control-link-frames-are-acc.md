@@ -2,7 +2,7 @@
 
 > **Languages:** [English](0010-the-control-link-frames-are-acc.md) (primary) · [中文](0010-the-control-link-frames-are-acc.zh-CN.md)
 
-**Status:** Accepted (2026-12-23). Extends ADR-0009 to the frame layer: the payload was already CBOR, the envelope around it was still JSON text. §2 (the payload as a CBOR byte string inside the frame) is superseded by [ADR-0011](0011-the-payload-is-an-acc-value.md) (2026-12-23), which carries the payload inline as a variant value and bumps `FRAME_ACC_VERSION` to 2 (now 3 after the remaining frame value fields became `Payload`, see ADR-0011's follow-up).
+**Status:** Accepted (2026-12-23). Extends ADR-0009 to the frame layer: the payload was already CBOR, the envelope around it was still JSON text. §2 (the payload as a CBOR byte string inside the frame) is superseded by [ADR-0011](0011-the-payload-is-an-acc-value.md) (2026-12-23), which carries the payload inline as a variant value and bumps `FRAME_ACC_VERSION` to 2 (now 3 after the remaining frame value fields became `Payload`, see ADR-0011's follow-up; 4 since ADR-0012, the guest codec tag 1 means acc).
 **Date:** 2026-12-23
 
 ## Context

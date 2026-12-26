@@ -98,7 +98,7 @@ impl Payload {
 
     /// Put a frame's opaque bytes back where they belong, as BYTES (ADR-0009).
     ///
-    /// The inverse of the carrier's `$cbor` spelling: the path is absolute against the frame, and a
+    /// The inverse of the carrier's `$acc` spelling: the path is absolute against the frame, and a
     /// caller hands the payload the path lives in, so each shorter suffix is tried — the first that
     /// resolves is the payload's base. `false` when nothing resolves: a shape that moved under the
     /// bytes is stated, never silently dropped.
