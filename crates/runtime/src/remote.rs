@@ -582,60 +582,6 @@ fn build_host_bridge(
     let tx = tx.clone();
     let pending = pending_host.clone();
     let mut bridge = HostBridge::default();
-    {
-        let name = "invoke";
-        let tx = tx.clone();
-        let pending = pending.clone();
-        let call_id = call_id.clone();
-        let f: crate::carrier::HostFn = Arc::new(move |arg: serde_json::Value| {
-            let (op_tx, op_rx) = tokio::sync::oneshot::channel();
-            let host_call_id = format!(
-                "host-{}",
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)?
-                    .as_nanos()
-            );
-            let op = match name {
-                "invoke" => {
-                    let m = match &arg {
-                        serde_json::Value::String(s) => {
-                            serde_json::from_str::<serde_json::Value>(s)
-                                .unwrap_or(serde_json::Value::Null)
-                        }
-                        other => other.clone(),
-                    };
-                    let gs = |k: &str| m.get(k).cloned().unwrap_or(serde_json::Value::Null);
-                    let gs_s = |k: &str| gs(k).as_str().unwrap_or_default().to_string();
-                    HostOp::Invoke {
-                        target_type: gs_s("type"),
-                        target_key: gs_s("key"),
-                        handler: gs_s("handler"),
-                        args: gs("args").into(),
-                    }
-                }
-                _ => return Err(anyhow::anyhow!("host op `{name}` has no builder")),
-            };
-            pending
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .insert(host_call_id.clone(), op_tx);
-            tx.send(Frame::Host(HostFrame::Call(HostCall {
-                host_call_id: host_call_id.clone(),
-                call_id: call_id.clone(),
-                op,
-            })))
-            .map_err(|_| anyhow::anyhow!("connection closed"))?;
-            // Block on the reply — host fns are synchronous from the
-            // script's perspective; spawn_blocking isolation makes the
-            // await of the oneshot's blocking recv safe.
-            match op_rx.blocking_recv() {
-                Ok(Ok(v)) => Ok(v),
-                Ok(Err(e)) => Err(anyhow::anyhow!("{e}")),
-                Err(_) => Err(anyhow::anyhow!("host call dropped")),
-            }
-        });
-        bridge.functions.insert(name.to_string(), f);
-    }
     // ADR-0034 consumer legs over the wire: a remote script booth
     // starting, pulling, and disposing a stream rides the same
     // Frame::Host round trip as invoke — one send/receive path,
@@ -656,6 +602,9 @@ fn build_host_bridge(
             // aura ADR-0056 as amended by ADR-0065 §5: the job envelope goes out as DATA; the control
             // plane's door fills the submitting booth and preflights the job.
             ("submit", HostOpArm::Submit),
+            // aura ADR-0065 §4: the event-addressed call faces (wait / completion-job).
+            ("dispatch", HostOpArm::Dispatch),
+            ("dispatch_async", HostOpArm::DispatchAsync),
             ("timer.register", HostOpArm::TimerRegister),
             ("timer.cancel", HostOpArm::TimerCancel),
             ("queue.depth", HostOpArm::QueueDepth),
@@ -714,6 +663,14 @@ fn build_host_bridge(
                         // which fields a job has is the control plane's rule, not the
                         // node's (ADR-0005 §2 — the node never parses it).
                         job: m.clone().into(),
+                    },
+                    HostOpArm::Dispatch => HostOp::Dispatch {
+                        event: gs_s("event"),
+                        args: gs("args").into(),
+                    },
+                    HostOpArm::DispatchAsync => HostOp::DispatchAsync {
+                        event: gs_s("event"),
+                        args: gs("args").into(),
                     },
                     HostOpArm::TimerRegister => HostOp::TimerRegister {
                         // `at_ms` is a DELAY from now, computed by the caller
@@ -945,6 +902,8 @@ enum HostOpArm {
     StoreEmit,
     Emit,
     Submit,
+    Dispatch,
+    DispatchAsync,
     TimerRegister,
     TimerCancel,
     QueueDepth,

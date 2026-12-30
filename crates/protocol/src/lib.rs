@@ -409,6 +409,19 @@ pub enum HostOp {
     Submit {
         job: Payload,
     },
+    /// `ctx.dispatch` over the wire (ADR-0065 §4): the event-addressed call face that waits.
+    /// `event` is an event the calling booth's type declared in `dispatches`; the realm runs
+    /// the round and the answer is the entry list (`booth_type`, `instance_key`, ok/err).
+    Dispatch {
+        event: String,
+        args: Payload,
+    },
+    /// `ctx.dispatch_async` over the wire (ADR-0065 §4): answers the realm-minted call id; the
+    /// completion lands as a new job on the calling instance at the declared `reply` entry.
+    DispatchAsync {
+        event: String,
+        args: Payload,
+    },
     /// `ctx.timer.register` over the wire (ADR-0016 §3b): the remote booth asks the
     /// control plane's wheel for a wake. `at_ms` is a DELAY from now — the caller
     /// computes it, exactly as the script face does — and `durable` picks the tier

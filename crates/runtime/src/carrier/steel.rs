@@ -369,7 +369,6 @@ fn bind_event_handlers(engine: &mut Engine) {
 /// they error if ever invoked (introspection never calls a handler).
 fn register_ctx_stubs(engine: &mut Engine) {
     const CTX_STUBS: &[&str] = &[
-        "ctx.invoke",
         "ctx.store",
         // Durable data by name (ADR-0003 §7): the script asks, the node transfers, and the answer is
         // a locator. The stub exists so a source that uses it LOADS during introspection.
@@ -378,6 +377,9 @@ fn register_ctx_stubs(engine: &mut Engine) {
         "ctx.emit",
         // aura ADR-0056: the verb that hands a job to the realm. The stub keeps a
         // source that dispatches loadable at introspection, exactly like the rest.
+        // aura ADR-0065 §4: the event-addressed call faces.
+        "ctx.dispatch",
+        "ctx.dispatch_async",
         "ctx.submit",
         "ctx.queue.depth",
         "ctx.queue.skip_to_head",
