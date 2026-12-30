@@ -529,7 +529,7 @@ checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
 
 [[package]]
 name = "effector-config"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -537,14 +537,14 @@ dependencies = [
 
 [[package]]
 name = "effector-launcher"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "effector-protocol"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "acc",
  "acc_derive",
@@ -557,7 +557,7 @@ dependencies = [
 
 [[package]]
 name = "effector-runtime"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "acc",
  "anyhow",
@@ -625,7 +625,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1060,8 +1060,8 @@ dependencies = [
 
 [[package]]
 name = "induction-guest"
-version = "0.3.0"
-source = "git+https://github.com/orbsh/induction?branch=main#bbe3b7889b828f1658b08acc7f66503e8073df16"
+version = "0.4.0"
+source = "git+https://github.com/orbsh/induction?branch=main#c74fb67ac1fb619299b1f4f918ed52de0f0b91b9"
 dependencies = [
  "acc",
  "anyhow",
@@ -1071,8 +1071,8 @@ dependencies = [
 
 [[package]]
 name = "induction-host"
-version = "0.3.0"
-source = "git+https://github.com/orbsh/induction?branch=main#bbe3b7889b828f1658b08acc7f66503e8073df16"
+version = "0.4.0"
+source = "git+https://github.com/orbsh/induction?branch=main#c74fb67ac1fb619299b1f4f918ed52de0f0b91b9"
 dependencies = [
  "induction-protocol",
  "libc",
@@ -1082,8 +1082,8 @@ dependencies = [
 
 [[package]]
 name = "induction-protocol"
-version = "0.3.0"
-source = "git+https://github.com/orbsh/induction?branch=main#bbe3b7889b828f1658b08acc7f66503e8073df16"
+version = "0.4.0"
+source = "git+https://github.com/orbsh/induction?branch=main#c74fb67ac1fb619299b1f4f918ed52de0f0b91b9"
 dependencies = [
  "acc",
  "base64 0.22.1",
@@ -2237,7 +2237,7 @@ dependencies = [
  "getrandom 0.4.4",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2700,7 +2700,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
