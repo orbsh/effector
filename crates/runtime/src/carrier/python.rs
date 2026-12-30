@@ -462,13 +462,41 @@ def ctx_iterate(booth_type, booth_key, handler, args=None):
         // Decorator storage WINS over an explicit storage block (the
         // class definitions are the authoritative DDL — the explicit half
         // contributes lifecycle and the like).
+        let mut explicit_emits: Vec<Value> = Vec::new();
         if let Some(f) = &explicit_fn {
             let r = f.bind(py).call1((py.None(),)).map_err(|e| {
                 pyo3::exceptions::PyRuntimeError::new_err(format!("interface_schema: {e}"))
             })?;
             let explicit_v = json_from_py(py, &r)
                 .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
+            if let Some(items) = explicit_v.get("emits").and_then(|e| e.as_array()) {
+                explicit_emits = items.clone();
+            }
             merged = merge_schema(merged, explicit_v);
+        }
+        // ADR-0065 §1: the declared emits = the SDK's own emitted names (the page doors publish
+        // `<venue ui>:view` through `_answer`) plus whatever the script's explicit schema adds.
+        // A list, not a scalar, so the union is the declaration and neither half is dropped.
+        let mut emits: Vec<Value> = Vec::new();
+        if let Some(list) = claims_handle
+            .bind(py)
+            .get_item("_declared_emits")
+            .ok()
+            .flatten()
+        {
+            if let Ok(Value::Array(items)) = json_from_py(py, &list) {
+                emits.extend(items);
+            }
+        }
+        for v in explicit_emits {
+            if !emits.contains(&v) {
+                emits.push(v);
+            }
+        }
+        if !emits.is_empty() {
+            if let Value::Object(map) = &mut merged {
+                map.insert("emits".into(), Value::Array(emits));
+            }
         }
         json_to_py(py, &merged).map(|v| v.unbind())
     })?;

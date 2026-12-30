@@ -64,8 +64,15 @@ def _namespace():
     return _ui
 
 
+# The events this SDK emits on the booth's behalf (ADR-0065 §1): the page doors answer through
+# `_answer`, which publishes `<venue ui>:view`. The carrier merges this list into the booth's
+# `emits` declaration, so the SDK's own emission is declared without the page script repeating it.
+_declared_emits: list = []
+
+
 def _mount_door():
     name = _namespace() + "location"
+    _declared_emits.append(_namespace() + "view")
 
     @on(name, key="device", transient=True)
     def _location_door(args):
