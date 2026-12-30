@@ -179,3 +179,27 @@ class User:
 "##;
     assert!(introspect(src, None).is_err());
 }
+
+// ADR-0065 §1: the carrier derives literal emit call sites from the source and merges
+// them with the explicit schema's emits (and the SDK's own declared names).
+#[test]
+fn literal_emit_call_sites_are_derived_into_the_schema() {
+    let src = r#"
+import json
+
+@on("ui:location", key="device")
+def door(args):
+    ctx.emit(json.dumps({"event": "ui:view", "data": {"device": "d"}}))
+    ctx.emit(json.dumps({"event": computed_name(), "data": {}}))
+    return {}
+
+def interface_schema(args=None):
+    return {"emits": ["extra:explicit"]}
+"#;
+    let schema = introspect(src, None).unwrap();
+    assert_eq!(
+        schema["emits"],
+        json!(["ui:view", "extra:explicit"]),
+        "literals derived from the source, explicit merged, computed names left to the author"
+    );
+}

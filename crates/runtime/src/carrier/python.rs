@@ -242,6 +242,48 @@ def ctx_iterate(booth_type, booth_key, handler, args=None):
         py.run(prelude.as_c_str(), Some(&globals), Some(&globals))?;
     }
 
+    // ADR-0065 §1: derive the literal `ctx.emit(...)` call sites from the source (python is a
+    // language the carrier can read statically; a computed name still needs the explicit
+    // schema). The helper is defined once in the module and called when interface_schema is
+    // assembled.
+    {
+        let globals = module.dict();
+        let helper_src = r#"
+import ast as _aura_ast
+def _aura_literal_emits(_src):
+    out = []
+    def add(v):
+        if isinstance(v, str) and v and v not in out:
+            out.append(v)
+    def event_of(node):
+        if isinstance(node, _aura_ast.Constant) and isinstance(node.value, str):
+            try:
+                import json as _j
+                v = _j.loads(node.value)
+                if isinstance(v, dict) and isinstance(v.get("event"), str):
+                    add(v["event"])
+            except Exception:
+                pass
+        elif isinstance(node, _aura_ast.Call) and node.args and isinstance(node.args[0], _aura_ast.Dict):
+            name = getattr(node.func, "attr", None) or getattr(node.func, "id", None)
+            if name == "dumps":
+                d = node.args[0]
+                for k, val in zip(d.keys, d.values):
+                    if (isinstance(k, _aura_ast.Constant) and k.value == "event"
+                            and isinstance(val, _aura_ast.Constant) and isinstance(val.value, str)):
+                        add(val.value)
+    try:
+        tree = _aura_ast.parse(_src)
+    except Exception:
+        return []
+    for n in _aura_ast.walk(tree):
+        if isinstance(n, _aura_ast.Call) and isinstance(n.func, _aura_ast.Attribute) and n.func.attr == "emit" and n.args:
+            event_of(n.args[0])
+    return out
+"#;
+        py.run(CString::new(helper_src)?.as_c_str(), Some(&globals), Some(&globals))?;
+    }
+
     // The venue's facts (ADR-0061 §3): the host supplies them with the session, and the
     // booth-side SDK reads them at load — the namespace it must speak is one of them. Absent
     // stays `None`; the SDK refuses rather than guessing a namespace the gateway would not
@@ -346,6 +388,7 @@ def ctx_iterate(booth_type, booth_key, handler, args=None):
     let claims_handle: Py<pyo3::types::PyDict> = module_dict_at_load.clone().unbind();
     let explicit_fn: Option<Py<PyAny>> =
         module.getattr("interface_schema").ok().map(|f| f.unbind());
+    let source_for_emits = source.to_string();
     let merge = PyCFunction::new_closure(py, None, None, move |_args, _kw| {
         let py = unsafe { Python::assume_attached() };
         let reg = reg_handle.bind(py);
@@ -478,6 +521,25 @@ def ctx_iterate(booth_type, booth_key, handler, args=None):
         // `<venue ui>:view` through `_answer`) plus whatever the script's explicit schema adds.
         // A list, not a scalar, so the union is the declaration and neither half is dropped.
         let mut emits: Vec<Value> = Vec::new();
+        // Literal ctx.emit(...) call sites read from the source (ADR-0065 §1).
+        if let Some(f) = claims_handle
+            .bind(py)
+            .get_item("_aura_literal_emits")
+            .ok()
+            .flatten()
+        {
+            if let Ok(Ok(r)) = f.call1((source_for_emits.clone(),)).map(|r| {
+                json_from_py(py, &r)
+            }) {
+                if let Value::Array(items) = r {
+                    for v in items {
+                        if !emits.contains(&v) {
+                            emits.push(v);
+                        }
+                    }
+                }
+            }
+        }
         if let Some(list) = claims_handle
             .bind(py)
             .get_item("_declared_emits")
