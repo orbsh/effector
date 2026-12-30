@@ -11,7 +11,7 @@ use effector_runtime::carrier::steel::introspect;
 fn steel_introspect_derives_and_merges() {
     let src = r##"
 (on "add_to_cart" (hash "key" "user_id") (lambda (args) (hash "ok" #t)))
-(on "order.*" (hash) (lambda (args) #t))
+(on "order:*" (hash) (lambda (args) #t))
 
 (define (interface_schema args)
   (hash "lifecycle" (hash "idle_ttl" "5m")))
@@ -19,7 +19,7 @@ fn steel_introspect_derives_and_merges() {
     let schema = introspect(src).unwrap();
     println!("STEEL: {schema}");
     assert_eq!(schema["receives"]["add_to_cart"]["key"], "user_id");
-    assert_eq!(schema["wildcard_receives"][0]["pattern"], "order.*");
+    assert_eq!(schema["wildcard_receives"][0]["pattern"], "order:*");
     assert!(
         schema["wildcard_receives"][0].get("auth").is_none(),
         "a public wildcard carries no gate: {schema}"
@@ -47,7 +47,7 @@ fn steel_explicit_receives_survive_merge() {
     let src = r##"
 (define (interface_schema args)
   (hash "receives" (hash "evt.a" (hash "key" "k"))
-        "wildcard_receives" (list "evt.w.*")
+        "wildcard_receives" (list "evt.w:*")
         "lifecycle" (hash "idle_ttl" "3m")))
 (define (a args) #t)
 "##;
@@ -57,7 +57,7 @@ fn steel_explicit_receives_survive_merge() {
         "explicit receives survive merge: {schema}"
     );
     // A hand-written array of bare patterns still merges as the patterns it spells.
-    assert_eq!(schema["wildcard_receives"][0], "evt.w.*");
+    assert_eq!(schema["wildcard_receives"][0], "evt.w:*");
     assert_eq!(schema["lifecycle"]["idle_ttl"], "3m");
 }
 
@@ -68,7 +68,7 @@ fn steel_explicit_receives_survive_merge() {
 fn steel_wildcard_keeps_its_declared_gate() {
     let src = r##"
 (on "ui:*" (hash "auth" #t) (lambda (args) #t))
-(on "order.*" (hash) (lambda (args) #t))
+(on "order:*" (hash) (lambda (args) #t))
 "##;
     let schema = introspect(src).unwrap();
     let gated = schema["wildcard_receives"]
@@ -82,7 +82,7 @@ fn steel_wildcard_keeps_its_declared_gate() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|e| e["pattern"] == "order.*")
+        .find(|e| e["pattern"] == "order:*")
         .expect("the public wildcard is in the schema");
     assert!(public.get("auth").is_none(), "no gate where none was declared");
 }
@@ -106,6 +106,24 @@ fn steel_collector_and_explicit_receives_deep_merge() {
     assert_eq!(
         schema["receives"]["from.explicit"]["key"], "k",
         "explicit-only key contributes"
+    );
+}
+
+/// A wildcard is a whole SEGMENT on a segmented name (aura ADR-0065): a middle `*` and `**`
+/// are patterns too, not just a trailing `*`.
+#[test]
+fn steel_middle_segment_and_double_star_are_wildcards() {
+    let src = r##"
+(on "ui:*:id:*" (hash) (lambda (args) #t))
+(on "ui:**" (hash) (lambda (args) #t))
+"##;
+    let schema = introspect(src).unwrap();
+    let wild = schema["wildcard_receives"].as_array().unwrap();
+    assert!(wild.iter().any(|e| e["pattern"] == "ui:*:id:*"), "{schema}");
+    assert!(wild.iter().any(|e| e["pattern"] == "ui:**"), "{schema}");
+    assert!(
+        schema["receives"].as_object().unwrap().is_empty(),
+        "no pattern falls through to receives: {schema}"
     );
 }
 

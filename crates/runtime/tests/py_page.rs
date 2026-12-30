@@ -31,7 +31,7 @@ fn a_page_mounts_one_transient_address_in_the_venues_namespace() {
     let wild = schema["wildcard_receives"].as_array().expect("an array");
     let land = wild
         .iter()
-        .find(|e| e["pattern"] == "ui:land.*")
+        .find(|e| e["pattern"] == "ui:land:*")
         .expect("the landing address is declared");
     assert_eq!(land["transient"], json!(true), "a landing is now-or-never: {schema}");
     assert_eq!(land["key"], json!("device"), "a landing belongs to one screen: {schema}");

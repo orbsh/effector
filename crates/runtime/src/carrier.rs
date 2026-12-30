@@ -13,6 +13,16 @@ use serde_json::Value;
 /// carrier only marshals values across the VM boundary.
 pub type HostFn = std::sync::Arc<dyn Fn(Value) -> anyhow::Result<Value> + Send + Sync>;
 
+/// Does this event name carry a wildcard segment?
+///
+/// aura ADR-0065: an event name is a sequence of segments (`:` and `/` are one separator) and
+/// `*` / `**` are wildcards only as whole segments — `order:*`, `ui:*:id:*`, `ui:**`. A
+/// collected declaration carrying one is a wildcard subscription; the rest is the host's
+/// business (the host validates the grammar and rejects what does not parse).
+pub fn event_pattern(name: &str) -> bool {
+    name.split([':', '/']).any(|s| s == "*" || s == "**")
+}
+
 /// `ctx.emit` for a payload that arrived as OPAQUE BYTES — the byte-carrying twin of the
 /// `emit` entry in [`HostBridge::functions`].
 ///

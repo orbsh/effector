@@ -435,10 +435,9 @@ pub fn introspect(source: &str) -> ExecResult {
     let mut receives = serde_json::Map::new();
     let mut wildcards: Vec<Value> = Vec::new();
     for decl in declarations.iter() {
-        // A pattern is a PREFIX plus `*`, whatever namespace it lives in: `order.*` was the
-        // only spelling the split recognised, so `ui:*` — the aura namespaces prism speaks —
-        // fell through to `receives` as a literal event name that could never match.
-        if decl.event.ends_with('*') {
+        // ADR-0065: a wildcard is a whole segment (`*` or `**`) on a segmented name; a name
+        // whose `*` sits inside a segment is not a pattern (the host refuses it).
+        if super::event_pattern(&decl.event) {
             // ONE shape for a wildcard entry, and its knobs travel with it: `(on "ui:*" (hash
             // "auth" #t) h)` must not lose the gate on the way to the schema, which is exactly
             // what a bare pattern string did — the declaration said `auth`, the schema said

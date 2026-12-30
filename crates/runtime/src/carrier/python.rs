@@ -361,9 +361,10 @@ def ctx_iterate(booth_type, booth_key, handler, args=None):
                     )))
                 }
             };
-            // Prefix plus `*`, in any namespace (`order.*` and `ui:*` alike): the narrower
-            // `.*` test sent `ui:*` to `receives` as a literal name that never matched.
-            if pair.0.ends_with('*') {
+            // ADR-0065: a wildcard is a whole segment (`*` or `**`) on a segmented name —
+            // `order:*` and `ui:*:id:*` alike; the older trailing-`*` string test put a
+            // middle-segment pattern into `receives` as a literal name that never matched.
+            if super::event_pattern(&pair.0) {
                 // The wildcard's own knobs ride its entry, like every other declaration's: a
                 // bare pattern string dropped `auth` on the way to the schema, so `@on("ui:*",
                 // auth=True)` declared a gate the host never saw.

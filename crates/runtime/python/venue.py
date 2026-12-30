@@ -513,7 +513,9 @@ def signal(value):
 
 
 def _mount_landings():
-    name = _namespace() + "land.*"
+    # ADR-0065: whole-segment wildcard — the landing names are `land:<n>`, so the venue's
+    # marker makes the concrete event `ui:land:<n>` and `land:*` matches it.
+    name = _namespace() + "land:*"
 
     @on(name, key="device", transient=True)
     def _landing_door(args):
@@ -543,7 +545,7 @@ def land(fn):
     a page turn drops every landing the previous drawing made.
     """
     _land_seq[0] += 1
-    name = f"land.{_land_seq[0]}"
+    name = f"land:{_land_seq[0]}"
     _landings[name] = fn
     return name
 
