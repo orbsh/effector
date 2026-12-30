@@ -5,7 +5,7 @@ version = 4
 [[package]]
 name = "acc"
 version = "0.11.0"
-source = "git+https://github.com/orbsh/acc?branch=main#aa1594bc5848ba26ba78ea82175d304237a7b5f9"
+source = "git+https://github.com/orbsh/acc?branch=main#d1e6221d074f32f6e6b4a14a4ee615e5122b4d03"
 dependencies = [
  "ryu",
  "thiserror",
@@ -625,7 +625,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1061,7 +1061,7 @@ dependencies = [
 [[package]]
 name = "induction-guest"
 version = "0.3.0"
-source = "git+https://github.com/orbsh/induction?branch=main#65ae3154467c7bc0d5830595dc19059b1bd95af0"
+source = "git+https://github.com/orbsh/induction?branch=main#bbe3b7889b828f1658b08acc7f66503e8073df16"
 dependencies = [
  "acc",
  "anyhow",
@@ -1072,7 +1072,7 @@ dependencies = [
 [[package]]
 name = "induction-host"
 version = "0.3.0"
-source = "git+https://github.com/orbsh/induction?branch=main#65ae3154467c7bc0d5830595dc19059b1bd95af0"
+source = "git+https://github.com/orbsh/induction?branch=main#bbe3b7889b828f1658b08acc7f66503e8073df16"
 dependencies = [
  "induction-protocol",
  "libc",
@@ -1083,7 +1083,7 @@ dependencies = [
 [[package]]
 name = "induction-protocol"
 version = "0.3.0"
-source = "git+https://github.com/orbsh/induction?branch=main#65ae3154467c7bc0d5830595dc19059b1bd95af0"
+source = "git+https://github.com/orbsh/induction?branch=main#bbe3b7889b828f1658b08acc7f66503e8073df16"
 dependencies = [
  "acc",
  "base64 0.22.1",
@@ -2237,7 +2237,7 @@ dependencies = [
  "getrandom 0.4.4",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2700,7 +2700,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

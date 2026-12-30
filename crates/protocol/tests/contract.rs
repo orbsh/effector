@@ -156,17 +156,17 @@ fn a_dispatch_carries_the_envelope_whole() {
     // submitting booth in that payload is the door's to overwrite (it is the caller's
     // claim, and the caller does not name whose state the results become).
     let job = serde_json::json!({ "id": "j1", "booth": "someone/else", "ops": [] });
-    let op = effector_protocol::HostOp::Dispatch {
+    let op = effector_protocol::HostOp::Submit {
         job: job.clone().into(),
     };
     let serialized = serde_json::to_string(&op).unwrap();
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&serialized).unwrap(),
-        serde_json::json!({"op": "dispatch", "job": {"id": "j1", "booth": "someone/else", "ops": []}})
+        serde_json::json!({"op": "submit", "job": {"id": "j1", "booth": "someone/else", "ops": []}})
     );
     let back: effector_protocol::HostOp = serde_json::from_str(&serialized).unwrap();
     assert!(
-        matches!(&back, effector_protocol::HostOp::Dispatch { job: j } if j.to_json().unwrap() == job)
+        matches!(&back, effector_protocol::HostOp::Submit { job: j } if j.to_json().unwrap() == job)
     );
 }
 

@@ -653,9 +653,9 @@ fn build_host_bridge(
             ("iterate.dispose", HostOpArm::Dispose),
             ("store", HostOpArm::StoreEmit),
             ("emit", HostOpArm::Emit),
-            // aura ADR-0056: the job envelope goes out as DATA; the control
+            // aura ADR-0056 as amended by ADR-0065 §5: the job envelope goes out as DATA; the control
             // plane's door fills the submitting booth and preflights the job.
-            ("dispatch", HostOpArm::Dispatch),
+            ("submit", HostOpArm::Submit),
             ("timer.register", HostOpArm::TimerRegister),
             ("timer.cancel", HostOpArm::TimerCancel),
             ("queue.depth", HostOpArm::QueueDepth),
@@ -709,7 +709,7 @@ fn build_host_bridge(
                         event: gs_s("event"),
                         data: effector_protocol::Payload::from_json(&gs("data")),
                     },
-                    HostOpArm::Dispatch => HostOp::Dispatch {
+                    HostOpArm::Submit => HostOp::Submit {
                         // The script passed the job envelope; carried whole, because
                         // which fields a job has is the control plane's rule, not the
                         // node's (ADR-0005 §2 — the node never parses it).
@@ -944,7 +944,7 @@ enum HostOpArm {
     Dispose,
     StoreEmit,
     Emit,
-    Dispatch,
+    Submit,
     TimerRegister,
     TimerCancel,
     QueueDepth,

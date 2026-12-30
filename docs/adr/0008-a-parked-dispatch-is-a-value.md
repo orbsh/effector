@@ -13,7 +13,7 @@ The decision was to let `dispatch` answer `$park`, so a program on a node that h
 run could suspend and be resumed with that run's answer. It reads well and it is wrong, because of
 what a node actually is:
 
-- **`ctx.dispatch` is refused on a node.** `Door::run` mints an EPHEMERAL realm for the job
+- **`ctx.submit` is refused on a node.** `Door::run` mints an EPHEMERAL realm for the job
   (`crates/realm/src/dispatch.rs`, `create_ephemeral`), and a realm created directly on the realm
   set has no door — only realms the engine makes reachable by NAME get one (`install_door`,
   `crates/engine/src/lib.rs:200-215`). Both faces say so by name: the script face

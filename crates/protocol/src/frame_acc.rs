@@ -568,7 +568,7 @@ mod tests {
         frames.push(Frame::Host(HostFrame::Call(HostCall {
             host_call_id: "h6".into(),
             call_id: "call-1".into(),
-            op: HostOp::Dispatch {
+            op: HostOp::Submit {
                 job: Payload::from_json(&serde_json::json!({"id": "j1"})),
             },
         })));

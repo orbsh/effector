@@ -9,7 +9,7 @@
 
 决定是让 `dispatch` 可以答 `$park`，于是节点上"把活儿交给另一次 run"的程序可以挂起、并拿那次 run 的答案续跑。读起来很顺，但它是错的，原因在于节点到底是什么：
 
-- **`ctx.dispatch` 在节点上被拒。** `Door::run` 为 job 铸一个**临时** realm（`crates/realm/src/dispatch.rs`，`create_ephemeral`），而直接在 realm set 上创建的 realm 没有门——只有引擎按**名字**打开的那些才有（`install_door`，`crates/engine/src/lib.rs:200-215`）。两个面都用原话说了：脚本面（`crates/realm/src/ctx.rs:253`）与线上臂（`crates/engine/src/host_wire.rs:144`）答的都是"this realm was minted for a job and cannot dispatch"。
+- **`ctx.submit` 在节点上被拒。** `Door::run` 为 job 铸一个**临时** realm（`crates/realm/src/dispatch.rs`，`create_ephemeral`），而直接在 realm set 上创建的 realm 没有门——只有引擎按**名字**打开的那些才有（`install_door`，`crates/engine/src/lib.rs:200-215`）。两个面都用原话说了：脚本面（`crates/realm/src/ctx.rs:253`）与线上臂（`crates/engine/src/host_wire.rs:144`）答的都是"this realm was minted for a job and cannot dispatch"。
 - **那个拒绝就是嵌套的界。** 节点的工作在深度一上跑；允许它 dispatch 就等于允许 job 无上限地再生 job，而这条界正是为了挡住这个。
 - 所以本决策要给 `crates/runtime/src/remote.rs`（所有线上算子共用的那个闭包）加的那条臂永远不会被走到：要走到它，节点得先有一个 `dispatch` 算子。
 

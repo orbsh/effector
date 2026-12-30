@@ -69,7 +69,7 @@ struct ResourceReq {
 ## 后果
 
 - **realm 持有 job 行。** Job 先是数据，然后才是工作：可查、可重试、可重放 —— 把 spawn spec 塞在分发层里的做法从来给不了这些。行是 `(id, attempt, state)` 加 Job 文档，与 k10r 已有的 run 表同形。
-- **摊位只多一个动词。** `ctx.dispatch(job)` —— 它最终定下的名字（aura ADR-0056；本记录当时把它留空）—— 提交并返回一个流句柄；结果走 induction-guest 已有的 iterate 面（`IterateStart`/`Next`/`Dispose`），不引入新的流概念。
+- **摊位只多一个动词。** `ctx.submit(job)` —— 它最终定下的名字（aura ADR-0056；本记录当时把它留空）—— 提交并返回一个流句柄；结果走 induction-guest 已有的 iterate 面（`IterateStart`/`Next`/`Dispose`），不引入新的流概念。
 - **`Body::Script` 的 spawn spec 要搬出分发层。** 本记录不执行这次搬迁；它只是指出 `language`、`entry`、`code` 属于 Job，于是搬迁有了目的地。
 - **图语言是载体，不是这个类型的依赖。** 图和其它程序一样进来 —— 作为某个摊位的 body，由 op 指名的类型声明 —— 于是这个信封没有任何变体需要学会"图是什么"。
 - **编译进宿主的 `Body::Rust` 变成一个带代价的选择。** 以 Job 形态发布的 body 可以不重编译平台就改变；编译进去的不能。本记录不禁止编译形态 —— 只是把它从"唯一办法"降为"例外"。
@@ -86,7 +86,7 @@ Job 可以再提交 Job：gravity 执行那种"步骤本身就是摊位调用"�
 
 这个动作是 DISPATCH（派单）：摊位派发一个 job。名词是 job，因为在这个系统里 "task" 已经指用户的工作项（一个带 sheet 的顶点，k10r ADR-0021），给这个词加第二个意思是本套词汇存在的意义所在 —— 要避免的正是它。派单运送的是 job；job 不是 task。
 
-仍待定：ctx 面上的确切拼写（`ctx.dispatch(job)`），以及摊位能否在"一轮之外"派单。
+仍待定：ctx 面上的确切拼写（`ctx.submit(job)`），以及摊位能否在"一轮之外"派单。
 
 ## 勘误（2026-12-01）—— 图语言是 `score`
 

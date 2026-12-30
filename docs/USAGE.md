@@ -269,7 +269,7 @@ The mapping from script function to wire op:
 | `ctx.store` | `store_emit` | `instruction` — one okm Collection instruction, carried as data (`{"collection": …, "op": …, …}` as the script wrote it; the control plane executes it against the type's own storage plan) |
 | `ctx.resource` | — (local) | `{op: "get"\|"publish", kind, remote, mount?}` — the NODE asks the plane for one transfer's material and moves the bytes itself, so no host op rides the wire. The script receives a locator: a path for `get`, the reference the store minted for `publish`. The credential the transfer spent never crosses into the guest |
 | `ctx.emit` | `emit` | `event`, `data` — the control plane resolves routes in its realm; fire-and-forget on the business plane, still request/response at the frame layer (the answer is Null) |
-| `ctx.dispatch` | `dispatch` | `job` — the envelope exactly as the script assembled it, carried as data (which fields a job has is the control plane's rule, not the node's). The submitting `booth` in it is overwritten from the routed instance: a caller does not name whose state the results become (aura ADR-0056 §1). Answers the `JobOutcome`; a realm minted for a job has no door and refuses |
+| `ctx.submit` | `submit` | `job` — the envelope exactly as the script assembled it, carried as data (which fields a job has is the control plane's rule, not the node's). The submitting `booth` in it is overwritten from the routed instance: a caller does not name whose state the results become (aura ADR-0056 §1). Answers the `JobOutcome`; a realm minted for a job has no door and refuses |
 
 **Remote-plane scope (ADR-0043 sync note)**: the wire carries every arm in the table
 above. `stop.poll` / `stop.clear` (stage one of a stop, aura ADR-0047) ride the
