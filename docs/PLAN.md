@@ -57,3 +57,6 @@ The record's own decisions cut into three pieces, and only the first two are one
 
 - Aura-embedded form (Wasmtime-heavy isolation) — until the remote node is stable; it changes nothing in the task contract
 - Skill packaging and install lifecycle — skills are emergent in the graph, not installed artifacts; revisit only if spec fetch becomes a measurable cold-start cost
+## Python node vocabulary on slot/dest maps — 2026-12-31
+
+- [x] `crates/runtime/python/nodes.py` retires the `source=` / `sink=` builder keywords and the flat wire `source` / `sink` fields: builders take `slot` / `dest` maps, emit `SlotBind {default, name, path, scope}` / `DestBind {merge, name, scope}` entries, and keep positional constants as `slot.value.default`. `venue.py` walks the maps (`scope: local` names come from `name`), islands/tests/aura `page_door` updated. Effector `py_nodes`, `py_islands`, `py_page`, `py_venue`, `py_frames` pass; aura `page_door` 13/13 with local effector patch. (`py_schema::key_and_document_classes_derive_the_schema` is a pre-existing failure unrelated to this change.)

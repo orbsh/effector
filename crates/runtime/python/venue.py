@@ -375,7 +375,7 @@ def _list_bind(sig, slot, view, ids):
 def _bind_drawing(frames):
     """Resolve the signals a drawing read into field bindings.
 
-    Every `source` a builder filled from a signal is a `_Bound` that remembers the signal; here
+    Every slot entry a builder filled from a signal is a `_Bound` that remembers the signal; here
     the drawn tree is walked ONCE, each such field becomes a plain wire dict plus a (slot, pointer)
     subscription. Later draws see plain dicts — the walk is a compile step, not a comparison.
     """
@@ -388,9 +388,11 @@ def _bind_drawing(frames):
             # A local channel asks the renderer for a signal in the `vals` table (ADR-0031 §1 there:
             # `scope: local` reads/writes `ctx.vals`). Nothing else names it later, so the drawing
             # that asked is the only one who can give it back — recorded here, retired next turn.
-            if key in ("source", "sink") and isinstance(value, dict):
-                if value.get("scope") in ("local", "both"):
-                    name = value.get("slot") if key == "source" else value.get("dest")
+            if key in ("slot", "dest") and isinstance(value, dict):
+                for entry in value.values():
+                    if not isinstance(entry, dict) or entry.get("scope") not in ("local", "both"):
+                        continue
+                    name = entry.get("name")
                     if isinstance(name, str) and name and name not in _values:
                         _values.append(name)
             if isinstance(value, _Region):
@@ -404,7 +406,7 @@ def _bind_drawing(frames):
                 nodes = [_row_node(row, value.view, value.slot) for row in rows]
                 fill.extend(append(value.slot, row_node) for row_node, _id in nodes)
                 _list_bind(value.signal, value.slot, value.view, [i for _n, i in nodes])
-                node[key] = {"slot": value.slot}
+                node[key] = {"name": value.slot}
             elif isinstance(value, _Bound):
                 node[key] = dict(value)
                 _field_bind(value.signal, slot, here + value.pointer)

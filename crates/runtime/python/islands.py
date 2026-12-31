@@ -11,7 +11,7 @@ on one page. Nested islands chain their parents' names.
     def card(scope, props):
         count = signal(0)
         count.at(scope / "count", lambda value: text(str(value)))
-        return frame(text(props["title"]), button("+", sink=land(lambda v: (count.set(count.value + 1), [])[1])))
+        return frame(text(props["title"]), button("+", dest={"value": land(lambda v: (count.set(count.value + 1), [])[1])}))
 
     @page("/list")
     def listing(where):

@@ -340,7 +340,7 @@ def _aura_literal_emits(_src):
     }
 
     // The node vocabulary (ADR-0061 §4): the renderer's own node shapes as builders, so a page
-    // writes `text("hi")` and not the wire dict. It knows no name; `sink=` reaches `land` at call
+    // writes `text("hi")` and not the wire dict. It knows no name; `dest=` reaches `land` at call
     // time, when a page is being drawn.
     {
         let globals = module.dict();

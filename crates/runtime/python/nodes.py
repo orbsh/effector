@@ -5,9 +5,9 @@
 
 The renderer (fluxen's `accrete`) parses one tagged tree: `{"type": "...", ...}` with absent keys
 meaning absent fields (a `null` is meaningless on this wire). These builders are the courtesy
-layer over that: keyword in, wire dict out, `None` dropped, and the *channel* keywords
-(`source=`/`sink=`) folded into the wire's `Source`/`Sink` shape so a page never writes
-`{"slot": ...}` by hand.
+layer over that: keyword in, wire dict out, `None` dropped, and the channel maps (`slot=` / `dest=`)
+written in the wire's own `SlotBind` / `DestBind` shape so a page never writes `{"slot": ...}` by
+hand.
 
 `variant=` is the token lane, and the table behind it is the VENUE's fact (`venue["tokens"]`): the
 page names an intent (`muted`, `heading-1`, `card`), the venue's sheet owns the class string, and
@@ -20,10 +20,10 @@ written for one reads the same in the other. Not ported: pydantic validation.
 
 
 class _Bound(dict):
-    """A `source` filled from a signal: the wire shape now, and the signal the draw pass turns
+    """A slot entry filled from a signal: the wire shape now, and the signal the draw pass turns
     into a field-level `patch` — so a change rewrites one field, not the whole slot.
 
-    A dict subclass on purpose: it IS the wire's `Source` until the compile pass resolves it, so a
+    A dict subclass on purpose: it IS a `SlotBind` entry until the compile pass resolves it, so a
     builder needs no second return value and a page needs no second vocabulary.
     """
 
@@ -38,14 +38,14 @@ class _Bound(dict):
 class _Region(dict):
     """A box whose content is a branch chosen by a signal (see `when`).
 
-    The wire sees `frame(source={"slot": ...})`; the draw pass fills the slot with the chosen
-    branch and subscribes to the signal, so a swap is one `set` of that slot.
+    The wire sees `frame(slot={"value": {"name": ...}})`; the draw pass fills the slot with the
+    chosen branch and subscribes to the signal, so a swap is one `set` of that slot.
     """
 
     __slots__ = ("slot", "cond", "then", "otherwise")
 
     def __init__(self, slot, cond, then, otherwise):
-        super().__init__({"slot": slot})
+        super().__init__({"name": slot})
         self.slot = slot
         self.cond = cond
         self.then = then
@@ -55,14 +55,14 @@ class _Region(dict):
 class _ListSource(dict):
     """A `tiles` reading a rows SIGNAL: the slot name now, the subscription at compile time.
 
-    The wire sees `{"slot": ...}` like any other list source; the draw pass is what turns the
+    The wire sees `{"name": ...}` like any other slot binding; the draw pass is what turns the
     signal into keyed `append`/`remove` (see `venue._bind_drawing`).
     """
 
     __slots__ = ("signal", "view", "slot")
 
     def __init__(self, slot, signal, view):
-        super().__init__({"slot": slot})
+        super().__init__({"name": slot})
         self.slot = slot
         self.signal = signal
         self.view = view
@@ -102,62 +102,92 @@ def _variant(attrs, variant, tag):
     return {"class": classes, **out}
 
 
-def as_source(value=None, default=None, constants=True):
-    """A read channel — `source=`, or a node's positional value as its fallback.
-
-    A dict is the `Source` as written (`{"slot": ...}` reads a slot, `{"default": ...}` is a
-    literal); a constant is the positional fallback of a value node. A BARE STRING is refused:
-    `source="list.n"` cannot say whether it means that slot or the text `list.n`, and the
-    reference SDK refuses it for the same reason — a name is not typed at the point of use.
-    `default` is the positional value folded in, exactly as `{slot, default}` means in the wire.
-    """
-    entry = _address(value, "source", "slot", constants=constants)
-    if default is not None and "default" not in entry:
-        entry["default"] = default
-    if not entry:
-        return None
-    # A signal is not a value to copy: it is a field that keeps reading. The wire gets today's
-    # value; the draw pass gets the subscription (see `venue._bind_drawing`). Only the constant
-    # shape is wrapped — a `{"slot": ...}` address is an address, whatever came positionally.
-    # `set` is this SDK's op builder, so the shape check is spelled without it.
-    if len(entry) == 1 and _is_signal(entry.get("default")):
+def _maybe_bound(entry):
+    """Wrap a constant entry whose default is a signal; leave address entries alone."""
+    if len(entry) == 1 and "default" in entry and _is_signal(entry.get("default")):
         signal = entry["default"]
         return _Bound({"default": signal.value}, signal)
     return entry
 
 
-def as_sink(value=None):
-    """A write channel — `sink=` names a destination; a callable is a landing point.
-
-    A bare string is the destination: a write has nothing to default to and no literal hazard.
-    A callable is the other kind of landing point — a handler written where the frame that sends
-    to it is written — and it becomes this page's name for it.
-    """
-    if isinstance(value, str):
-        return {"dest": value} if value else None
-    if callable(value) and not isinstance(value, type):
-        return {"dest": land(value)}
-    return _address(value, "sink", "dest") or None
-
-
-def _address(value, name, key, constants=False):
-    """One channel's entry: a dict is the address as written, else a constant where that is one."""
+def _slot_entry(value, key, constants):
+    """One `slot` map entry: a `SlotBind` dict, or a positional constant as `default`."""
+    if isinstance(value, (_Bound, _Region, _ListSource)):
+        return value
     if value is None:
         return {}
     if isinstance(value, dict):
-        return dict(value)
+        return _maybe_bound(dict(value))
     if isinstance(value, str):
         raise TypeError(
-            f'{name}= refuses a bare string ({value!r}): an address is written '
-            f'{name}={{"{key}": {value!r}}}; a literal goes positionally or as '
-            f'{name}={{"default": {value!r}}}'
+            f'slot= refuses a bare string ({value!r}): an address is written '
+            f'slot={{{key!r}: {{"name": {value!r}}}}}; a literal is '
+            f'slot={{{key!r}: {{"default": {value!r}}}}} or the positional value'
         )
     if constants:
-        return {"default": value}
+        return _maybe_bound({"default": value})
     raise TypeError(
-        f'{name}= takes an address dict or a constant, got {value!r} — this node has no '
-        f'literal value, so write {name}={{"{key}": <name>}}'
+        f'slot= takes a binding dict ({{"name": ...}}) or a constant, got {value!r} — '
+        f'this node has no literal value, so write slot={{{key!r}: {{"name": <slot>}}}}'
     )
+
+
+def slot_map(slot=None, *, default_key=None, default=None, constants=True):
+    """Normalize one `slot` map; a positional constant becomes its `default` binding.
+
+    Entries are the wire's `SlotBind` shape (`default, name, path, scope`). A bare string is
+    refused because it cannot say whether it means a slot name or the text itself; write
+    `{"name": ...}` or `{"default": ...}` explicitly. `default_key` is the channel key a positional
+    value lowers to (`value` here) — it is the builder's only convenience, not a legacy keyword.
+    """
+    if slot is not None and not isinstance(slot, dict):
+        raise TypeError(f"slot= takes a slot map (dict), got {type(slot).__name__}")
+    entries = {}
+    for key, value in (slot or {}).items():
+        entry = _slot_entry(value, key, constants)
+        if entry:
+            entries[key] = entry
+    if default_key is not None and default is not None:
+        entry = entries.get(default_key)
+        if entry is None:
+            entries[default_key] = _maybe_bound({"default": default})
+        elif not isinstance(entry, (_Bound, _Region, _ListSource)):
+            entry = dict(entry)
+            if "default" not in entry:
+                entry["default"] = default
+                entries[default_key] = _maybe_bound(entry)
+            else:
+                entries[default_key] = _maybe_bound(entry)
+    return entries or None
+
+
+def _dest_entry(value, key):
+    """One `dest` map entry: a `DestBind` dict; a bare string names a destination; a callable is
+    a landing point named per page."""
+    if value is None:
+        return {}
+    if isinstance(value, str):
+        return {"name": value} if value else {}
+    if callable(value) and not isinstance(value, type):
+        return {"name": land(value)}
+    if isinstance(value, dict):
+        return dict(value)
+    raise TypeError(
+        f'dest= takes a destination string, a callable landing point, or a binding dict, '
+        f'got {value!r} for {key!r}'
+    )
+
+
+def dest_map(dest=None):
+    """Normalize one `dest` map to the wire's `DestBind` entries."""
+    if dest is not None and not isinstance(dest, dict):
+        raise TypeError(f"dest= takes a dest map (dict), got {type(dest).__name__}")
+    entries = {}
+    for key, value in (dest or {}).items():
+        entry = _dest_entry(value, key)
+        if entry:
+            entries[key] = entry
+    return entries or None
 
 
 def _as_set(value):
@@ -168,8 +198,8 @@ def _as_set(value):
 
 
 def frame(*children, accept=None, draggable=None, grid=None, horizontal=None, selector=None,
-          style=None, source=None, sink=None, id=None, variant=None):
-    """A box: it can read a slot, carry a child list, and (with a sink) be a landing."""
+          style=None, slot=None, dest=None, id=None, variant=None):
+    """A box: it can read a slot, carry a child list, and (with a dest) be a landing."""
     return _drop_none(
         type="frame",
         attrs=_variant(
@@ -178,33 +208,37 @@ def frame(*children, accept=None, draggable=None, grid=None, horizontal=None, se
             variant,
             "frame",
         ),
-        source=as_source(source, constants=False),
-        sink=as_sink(sink),
+        slot=slot_map(slot, constants=False),
+        dest=dest_map(dest),
         id=id,
         children=list(children) or None,
     )
 
 
-def canvas(value=None, *, height=None, selector=None, width=None, source=None, options=None,
+def canvas(value=None, *, height=None, selector=None, width=None, slot=None, options=None,
            url=None, id=None, variant=None):
     return _drop_none(
         type="canvas",
         attrs=_variant(_drop_none(height=height, selector=selector, width=width), variant, "canvas"),
-        source=as_source(source, default=value),
+        slot=slot_map(slot, default_key="value", default=value),
         id=id,
         options=options,
         url=url,
     )
 
 
-def forcegraph(value=None, *, height=None, selector=None, width=None, source=None, style=None,
+def forcegraph(value=None, *, height=None, selector=None, width=None, slot=None, style=None,
                theme=None, id=None, variant=None):
+    slot_field = slot_map(slot, default_key="value", default=value)
+    if theme is not None:
+        theme_entry = _slot_entry(theme, "theme", True)
+        if theme_entry:
+            slot_field = {**(slot_field or {}), "theme": theme_entry}
     return _drop_none(
         type="forcegraph",
         attrs=_variant(_drop_none(height=height, selector=selector, width=width), variant,
                        "forcegraph"),
-        source=as_source(source, default=value),
-        theme=as_source(theme),
+        slot=slot_field,
         id=id,
         style=style,
     )
@@ -212,7 +246,7 @@ def forcegraph(value=None, *, height=None, selector=None, width=None, source=Non
 
 def panel(*children, direction=None, dismiss=None, place=None, replace_header=None,
           selector=None, state=None, width=None, left=None, right=None, top=None, bottom=None,
-          source=None, id=None, variant=None):
+          slot=None, id=None, variant=None):
     return _drop_none(
         type="panel",
         attrs=_variant(
@@ -222,13 +256,13 @@ def panel(*children, direction=None, dismiss=None, place=None, replace_header=No
             variant,
             "panel",
         ),
-        source=as_source(source, constants=False),
+        slot=slot_map(slot, constants=False),
         id=id,
         children=list(children) or None,
     )
 
 
-def loom(*children, reset=None, selector=None, sends=None, submit=None, sink=None, tag=None,
+def loom(*children, reset=None, selector=None, sends=None, submit=None, dest=None, tag=None,
          id=None, variant=None):
     return _drop_none(
         type="loom",
@@ -237,7 +271,7 @@ def loom(*children, reset=None, selector=None, sends=None, submit=None, sink=Non
             variant,
             "loom",
         ),
-        sink=as_sink(sink),
+        dest=dest_map(dest),
         id=id,
         children=list(children) or None,
         tag=tag,
@@ -253,11 +287,11 @@ def svg(*children, height=None, selector=None, width=None, id=None, variant=None
     )
 
 
-def path(value=None, *, horizontal=None, selector=None, source=None, id=None, variant=None):
+def path(value=None, *, horizontal=None, selector=None, slot=None, id=None, variant=None):
     return _drop_none(
         type="path",
         attrs=_variant(_drop_none(horizontal=horizontal, selector=selector), variant, "path"),
-        source=as_source(source, default=value),
+        slot=slot_map(slot, default_key="value", default=value),
         id=id,
     )
 
@@ -275,11 +309,11 @@ def when(cond, then, *, otherwise):
     for name, node in (("then", then), ("otherwise", otherwise)):
         if not isinstance(node, dict):
             raise TypeError(f"when: {name}= must be a node, got {node!r}")
-    return _drop_none(type="frame", source=_Region(_region_slot(), cond, then, otherwise))
+    return _drop_none(type="frame", slot={"value": _Region(_region_slot(), cond, then, otherwise)})
 
 
 def tiles(*children, rows=None, view=None, dir=None, fields=None, header=None, selector=None,
-          step=None, window=None, wrap=None, source=None, id=None, variant=None):
+          step=None, window=None, wrap=None, slot=None, id=None, variant=None):
     """One container for a slot's items: `window` says how many are on it, `step` what advances.
 
     Two forms, and they do not mix: static `children` (drawn once, like any other node) or `rows=`
@@ -290,12 +324,12 @@ def tiles(*children, rows=None, view=None, dir=None, fields=None, header=None, s
     if rows is not None:
         if not _is_signal(rows):
             raise TypeError(f"tiles: rows= takes a signal of rows, got {rows!r}")
-        if children or source is not None:
-            raise TypeError("tiles: rows= is the list form; it takes no children and no source=")
-        source = _ListSource(_list_slot(), rows, view)
+        if children or slot is not None:
+            raise TypeError("tiles: rows= is the list form; it takes no children and no slot=")
+        slot_field = {"value": _ListSource(_list_slot(), rows, view)}
         children_out = None
     else:
-        source = as_source(source, constants=False)
+        slot_field = slot_map(slot, constants=False)
         children_out = list(children) or None
     return _drop_none(
         type="tiles",
@@ -305,7 +339,7 @@ def tiles(*children, rows=None, view=None, dir=None, fields=None, header=None, s
             variant,
             "tiles",
         ),
-        source=source,
+        slot=slot_field,
         id=id,
         children=children_out,
     )
@@ -321,17 +355,17 @@ def entry(*children, horizontal=None, selector=None, id=None, variant=None):
     )
 
 
-def button(value=None, *, oneshot=False, selector=None, source=None, id=None, variant=None):
+def button(value=None, *, oneshot=False, selector=None, slot=None, id=None, variant=None):
     return _drop_none(
         type="button",
         attrs=_variant(_drop_none(oneshot=oneshot, selector=selector), variant, "button"),
-        source=as_source(source, default=value),
+        slot=slot_map(slot, default_key="value", default=value),
         id=id,
     )
 
 
 def image(value=None, *, desc=None, height=None, selector=None, thumb=False, width=None,
-          source=None, id=None, variant=None):
+          slot=None, id=None, variant=None):
     return _drop_none(
         type="image",
         attrs=_variant(
@@ -339,19 +373,18 @@ def image(value=None, *, desc=None, height=None, selector=None, thumb=False, wid
             variant,
             "image",
         ),
-        source=as_source(source, default=value),
+        slot=slot_map(slot, default_key="value", default=value),
         id=id,
     )
 
 
-def input(*, horizontal=None, selector=None, source=None, emit=None, kind=None, multiline=None,
-          placeholder=None, tag=None, id=None, variant=None):
-    """A text field: `source` is what it holds, `emit` says when a change leaves."""
+def input(*, horizontal=None, selector=None, slot=None, emit=None, kind=None, multiline=None,
+          tag=None, id=None, variant=None):
+    """A text field: `slot.value` is what it holds, `emit` says when a change leaves."""
     return _drop_none(
         type="input",
         attrs=_variant(_drop_none(horizontal=horizontal, selector=selector), variant, "input"),
-        source=as_source(source, constants=False),
-        placeholder=as_source(placeholder),
+        slot=slot_map(slot, constants=False),
         id=id,
         emit=emit,
         kind=kind,
@@ -360,36 +393,35 @@ def input(*, horizontal=None, selector=None, source=None, emit=None, kind=None, 
     )
 
 
-def picker(*, dir=None, expand=None, multiple=None, selector=None, source=None, kind=None,
-           options=None, tag=None, id=None, variant=None):
+def picker(*, dir=None, expand=None, multiple=None, selector=None, slot=None, kind=None,
+           tag=None, id=None, variant=None):
     return _drop_none(
         type="picker",
         attrs=_variant(_drop_none(dir=dir, expand=expand, multiple=multiple, selector=selector),
                        variant, "picker"),
-        source=as_source(source),
-        options=as_source(options),
+        slot=slot_map(slot),
         id=id,
         kind=kind,
         tag=tag,
     )
 
 
-def color(*, selector=None, source=None, emit=None, tag=None, id=None, variant=None):
+def color(*, selector=None, slot=None, emit=None, tag=None, id=None, variant=None):
     """A colour field: what it packs is the whole `L C H` triple a colour member reads."""
     return _drop_none(
         type="color",
         attrs=_variant(_drop_none(selector=selector), variant, "color"),
-        source=as_source(source),
+        slot=slot_map(slot),
         id=id,
         emit=emit,
         tag=tag,
     )
 
 
-def text(value=None, *, format=None, selector=None, source=None, id=None, variant=None):
+def text(value=None, *, format=None, selector=None, slot=None, id=None, variant=None):
     return _drop_none(
         type="text",
         attrs=_variant(_drop_none(format=format, selector=selector), variant, "text"),
-        source=as_source(source, default=value),
+        slot=slot_map(slot, default_key="value", default=value),
         id=id,
     )

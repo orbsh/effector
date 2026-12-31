@@ -13,15 +13,15 @@ use serde_json::json;
 const SCRIPT: &str = r#"
 @island
 def card(scope, props):
-    return frame(text(props["title"], source={"slot": scope / "count"}))
+    return frame(text(props["title"], slot={"value": {"name": scope / "count"}}))
 
 @island
 def outer(scope, props):
-    return frame(mount(inner, key="in", props=props), source={"slot": scope / "body"})
+    return frame(mount(inner, key="in", props=props), slot={"value": {"name": scope / "body"}})
 
 @island
 def inner(scope, props):
-    return text(props["title"], source={"slot": scope / "count"})
+    return text(props["title"], slot={"value": {"name": scope / "count"}})
 
 @page("/list")
 def listing(where):
@@ -48,7 +48,7 @@ fn two_instances_of_one_component_get_their_own_prefix() {
 const DRAW: &str = r#"
 @island
 def card(scope, props):
-    return text(props["title"], source={"slot": scope / "count"})
+    return text(props["title"], slot={"value": {"name": scope / "count"}})
 
 @page("/list")
 def listing(where):
@@ -66,16 +66,16 @@ fn one_component_mounted_twice_owns_two_prefixes() {
     let kids = tree["children"].as_array().expect("two children");
     assert_eq!(kids.len(), 2);
     assert_eq!(
-        kids[0]["source"]["slot"], "__islands__.list.row-1.count",
+        kids[0]["slot"]["value"]["name"], "__islands__.list.row-1.count",
         "the prefix is the page path and the key: {s}"
     );
-    assert_eq!(kids[1]["source"]["slot"], "__islands__.list.row-2.count");
+    assert_eq!(kids[1]["slot"]["value"]["name"], "__islands__.list.row-2.count");
 }
 
 const NESTED: &str = r#"
 @island
 def inner(scope, props):
-    return text("x", source={"slot": scope / "count"})
+    return text("x", slot={"value": {"name": scope / "count"}})
 
 @island
 def outer(scope, props):
@@ -92,7 +92,7 @@ def interface_schema(args=None):
 #[test]
 fn a_nested_island_hangs_off_its_parent_prefix() {
     let s = introspect(NESTED, Some(&json!({"ui": "ui:"}))).unwrap();
-    let slot = &s["drawn"][0]["data"]["children"][0]["source"]["slot"];
+    let slot = &s["drawn"][0]["data"]["children"][0]["slot"]["value"]["name"];
     assert_eq!(slot, "__islands__.deep.o.in.count", "parent, then child: {s}");
 }
 
