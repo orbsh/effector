@@ -77,6 +77,7 @@ pub fn decode_frame_acc(bytes: &[u8]) -> Result<Frame, FrameCodecError> {
 static PAYLOAD_DESC: TypeDesc = TypeDesc {
     name: "Payload",
     is_enum: false,
+    children: false,
     fields: &[FieldDesc {
         name: "value",
         ty: "variant",
@@ -89,6 +90,7 @@ static PAYLOAD_DESC: TypeDesc = TypeDesc {
 static TOOL_CALL_DESC: TypeDesc = TypeDesc {
     name: "ToolCall",
     is_enum: false,
+    children: false,
     fields: &[
         FieldDesc {
             name: "call_id",
@@ -157,6 +159,7 @@ static TOOL_CALL_DESC: TypeDesc = TypeDesc {
 static TOOL_RESULT_DESC: TypeDesc = TypeDesc {
     name: "ToolResult",
     is_enum: false,
+    children: false,
     fields: &[
         FieldDesc {
             name: "call_id",
@@ -177,6 +180,7 @@ static TOOL_RESULT_DESC: TypeDesc = TypeDesc {
 static HOST_RESULT_DESC: TypeDesc = TypeDesc {
     name: "HostResult",
     is_enum: false,
+    children: false,
     fields: &[
         FieldDesc {
             name: "host_call_id",
@@ -197,6 +201,7 @@ static HOST_RESULT_DESC: TypeDesc = TypeDesc {
 static ATTACHMENT_DESC: TypeDesc = TypeDesc {
     name: "Attachment",
     is_enum: false,
+    children: false,
     fields: &[
         FieldDesc {
             name: "name",

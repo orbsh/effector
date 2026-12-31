@@ -4,8 +4,8 @@ version = 4
 
 [[package]]
 name = "acc"
-version = "0.11.0"
-source = "git+https://github.com/orbsh/acc?branch=main#d1e6221d074f32f6e6b4a14a4ee615e5122b4d03"
+version = "0.12.2"
+source = "git+https://github.com/orbsh/acc?branch=main#c494ecb627642eb378a40e6a83b18dc19391356f"
 dependencies = [
  "ryu",
  "thiserror",
@@ -13,8 +13,8 @@ dependencies = [
 
 [[package]]
 name = "acc_derive"
-version = "0.11.0"
-source = "git+https://github.com/orbsh/acc?branch=main#aa1594bc5848ba26ba78ea82175d304237a7b5f9"
+version = "0.12.2"
+source = "git+https://github.com/orbsh/acc?branch=main#c494ecb627642eb378a40e6a83b18dc19391356f"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -625,7 +625,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1327,8 +1327,8 @@ dependencies = [
 
 [[package]]
 name = "okm-core"
-version = "0.6.5"
-source = "git+https://github.com/orbsh/okm?branch=main#f5d60793fca43001c2b33c03c70666d0e1cfa346"
+version = "0.6.6"
+source = "git+https://github.com/orbsh/okm?branch=main#c715c5710a1a58234aef079bd71c53a2bd894644"
 dependencies = [
  "acc",
  "fjall",
@@ -1348,8 +1348,8 @@ dependencies = [
 
 [[package]]
 name = "okm-derive"
-version = "0.6.5"
-source = "git+https://github.com/orbsh/okm?branch=main#f5d60793fca43001c2b33c03c70666d0e1cfa346"
+version = "0.6.6"
+source = "git+https://github.com/orbsh/okm?branch=main#c715c5710a1a58234aef079bd71c53a2bd894644"
 dependencies = [
  "prettyplease",
  "proc-macro2",
@@ -1359,8 +1359,8 @@ dependencies = [
 
 [[package]]
 name = "okm-entry"
-version = "0.6.5"
-source = "git+https://github.com/orbsh/okm?branch=main#f5d60793fca43001c2b33c03c70666d0e1cfa346"
+version = "0.6.6"
+source = "git+https://github.com/orbsh/okm?branch=main#c715c5710a1a58234aef079bd71c53a2bd894644"
 dependencies = [
  "okm-core",
  "serde_json",
@@ -1368,8 +1368,8 @@ dependencies = [
 
 [[package]]
 name = "okm-py"
-version = "0.6.5"
-source = "git+https://github.com/orbsh/okm?branch=main#f5d60793fca43001c2b33c03c70666d0e1cfa346"
+version = "0.6.6"
+source = "git+https://github.com/orbsh/okm?branch=main#c715c5710a1a58234aef079bd71c53a2bd894644"
 dependencies = [
  "okm-core",
  "okm-entry",
@@ -1382,16 +1382,16 @@ dependencies = [
 
 [[package]]
 name = "okm-query"
-version = "0.6.5"
-source = "git+https://github.com/orbsh/okm?branch=main#f5d60793fca43001c2b33c03c70666d0e1cfa346"
+version = "0.6.6"
+source = "git+https://github.com/orbsh/okm?branch=main#c715c5710a1a58234aef079bd71c53a2bd894644"
 dependencies = [
  "okm-core",
 ]
 
 [[package]]
 name = "okm-steel"
-version = "0.6.5"
-source = "git+https://github.com/orbsh/okm?branch=main#f5d60793fca43001c2b33c03c70666d0e1cfa346"
+version = "0.6.6"
+source = "git+https://github.com/orbsh/okm?branch=main#c715c5710a1a58234aef079bd71c53a2bd894644"
 dependencies = [
  "im-rc",
  "okm-core",
@@ -1404,8 +1404,8 @@ dependencies = [
 
 [[package]]
 name = "okm-value"
-version = "0.6.5"
-source = "git+https://github.com/orbsh/okm?branch=main#f5d60793fca43001c2b33c03c70666d0e1cfa346"
+version = "0.6.6"
+source = "git+https://github.com/orbsh/okm?branch=main#c715c5710a1a58234aef079bd71c53a2bd894644"
 dependencies = [
  "acc",
  "indexmap 2.15.0",
@@ -1413,8 +1413,8 @@ dependencies = [
 
 [[package]]
 name = "okm-wire"
-version = "0.6.5"
-source = "git+https://github.com/orbsh/okm?branch=main#f5d60793fca43001c2b33c03c70666d0e1cfa346"
+version = "0.6.6"
+source = "git+https://github.com/orbsh/okm?branch=main#c715c5710a1a58234aef079bd71c53a2bd894644"
 
 [[package]]
 name = "once_cell"
@@ -2237,7 +2237,7 @@ dependencies = [
  "getrandom 0.4.4",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2700,7 +2700,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
